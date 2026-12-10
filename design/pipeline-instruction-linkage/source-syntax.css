@@ -1,0 +1,51 @@
+/* PTO source-viewer token roles, using the shared ramps for both themes. */
+.source-code-list .tk-keyword { color: var(--highlight-l0a-violet-200); }
+.source-code-list .tk-type { color: var(--highlight-l0b-deep-violet-200); }
+.source-code-list .tk-fn { color: var(--highlight-copy-blue-200); }
+.source-code-list :is(.tk-string, .tk-doc) { color: var(--highlight-ub-green-200); }
+.source-code-list .tk-number { color: var(--highlight-accum-orange-300); }
+.source-code-list .tk-decorator { color: var(--highlight-mte-amber-200); }
+
+:root[data-theme='light'] .source-code-list .tk-keyword { color: var(--highlight-l0a-violet-700); }
+:root[data-theme='light'] .source-code-list .tk-type { color: var(--highlight-l0b-deep-violet-700); }
+:root[data-theme='light'] .source-code-list .tk-fn { color: var(--highlight-copy-blue-700); }
+:root[data-theme='light'] .source-code-list :is(.tk-string, .tk-doc) { color: var(--highlight-ub-green-900); }
+:root[data-theme='light'] .source-code-list .tk-number { color: var(--highlight-accum-orange-800); }
+:root[data-theme='light'] .source-code-list .tk-decorator { color: var(--highlight-mte-amber-900); }
+
+.source-code-list .source-row__num {
+  color: color-mix(in srgb, var(--foreground) 42%, var(--foreground-secondary));
+}
+.source-code-list .tk-comment {
+  color: color-mix(in srgb, var(--highlight-ub-green-300) 48%, var(--foreground-secondary));
+}
+:root[data-theme='light'] .source-code-list .tk-comment {
+  color: color-mix(in srgb, var(--highlight-ub-green-900) 70%, var(--foreground-secondary));
+}
+.source-code-list .source-row.is-active .source-row__num {
+  color: var(--highlight-copy-blue-200);
+}
+:root[data-theme='light'] .source-code-list .source-row.is-active .source-row__num {
+  color: var(--highlight-copy-blue-700);
+}
+
+/* Preserve indentation and keep each physical line on one visual line. */
+.source-code-list .source-row__code,
+.source-code-list .source-index-item code {
+  min-width: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+  font: var(--type-mono);
+  line-height: 21px;
+  font-variant-ligatures: none;
+  color: var(--foreground);
+}
+
+/* Keep the adjacent source counts legible on the light selected-row fill. */
+:root[data-theme='light'] .source-code-list .codelens-btn.is-danger {
+  color: color-mix(in srgb, var(--danger) 48%, var(--foreground));
+}
+:root[data-theme='light'] .source-code-list .codelens-btn.is-warn {
+  color: var(--highlight-mte-amber-900);
+}

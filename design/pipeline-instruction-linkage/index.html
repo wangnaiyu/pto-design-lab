@@ -1,0 +1,3769 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PyPTO Toolkit · 流水图与指令图联动</title>
+  <link rel="stylesheet" href="../../_shared/pto/tokens/foundation.css">
+  <link rel="stylesheet" href="../../_shared/pto/tokens/semantic.css">
+  <link rel="stylesheet" href="../../_shared/pto/tokens/components.css">
+  <link rel="stylesheet" href="../../_shared/pto/css/style.css">
+  <link rel="stylesheet" href="../../_shared/pto/patterns/workbench-shell/pattern.css">
+  <link rel="stylesheet" href="../../_shared/pto/patterns/ide-frame/pattern.css">
+  <link rel="stylesheet" href="../../_shared/pto/patterns/swimlane-task/pattern.css">
+  <link rel="stylesheet" href="performance-stats.css">
+  <link rel="stylesheet" href="source-syntax.css">
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+    }
+
+    .demo-host {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .demo-host > .pto-ide-frame {
+      width: 100%;
+      height: 100%;
+      aspect-ratio: auto;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    .sr-only-input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Explorer file tree */
+    .explorer-tree {
+      padding: var(--space-2);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+    }
+
+    .explorer-group-label {
+      padding: var(--space-2) var(--space-2) var(--space-1);
+      color: var(--foreground-muted);
+      font: var(--type-micro);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .explorer-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      padding: 6px var(--space-2);
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--foreground-secondary);
+      font: var(--type-body-sm);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .explorer-item:hover {
+      background: var(--state-hover);
+      color: var(--foreground);
+    }
+
+    .explorer-item.is-selected {
+      background: var(--surface-3);
+      color: var(--foreground);
+    }
+
+    .explorer-item__name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-family: var(--font-mono);
+    }
+
+    .explorer-item__tag {
+      flex: 0 0 auto;
+      padding: 1px 6px;
+      border-radius: var(--radius-pill);
+      background: var(--surface-3);
+      color: var(--foreground-muted);
+      font: var(--type-micro);
+    }
+
+    /* Center swimlane + instruction master-detail layout */
+    .timeline-pane-body {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .timeline-toolbar {
+      flex: 0 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      padding: var(--space-2) var(--space-3);
+      border-bottom: 1px solid var(--border-subtle);
+      background: transparent;
+    }
+
+    .timeline-toolbar__group {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    /* Match the Swimlane Profiler scale control and full-run time ruler. */
+    .sl-zoom-control {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 3px var(--space-2);
+      border-radius: var(--radius-pill);
+      background: var(--surface-3);
+      margin-left: auto;
+      white-space: nowrap;
+    }
+    .sl-zoom-label, .sl-global-label {
+      color: var(--foreground-muted);
+      font: var(--type-label);
+    }
+    .sl-zoom-control .btn {
+      width: 22px;
+      min-width: 22px;
+      height: 22px;
+      min-height: 22px;
+      border-radius: var(--radius-md);
+    }
+    .sl-zoom-slider { width: 116px; accent-color: var(--accent); cursor: pointer; }
+    .sl-zoom-readout {
+      min-width: 46px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: color-mix(in srgb, var(--foreground) 84%, var(--background));
+      font: var(--type-mono);
+      cursor: pointer;
+    }
+    .sl-global-band {
+      flex: none;
+      display: flex;
+      align-items: center;
+      padding-right: var(--space-3);
+      background: var(--surface-2);
+      box-shadow: 0 1px 0 var(--border-subtle);
+    }
+    .sl-global-label { box-sizing: border-box; padding-left: 10px; }
+    .sl-global-ruler {
+      flex: 1;
+      position: relative;
+      height: 27px;
+      overflow: hidden;
+      cursor: default;
+      touch-action: none;
+      user-select: none;
+    }
+    .sl-global-ruler__tick {
+      position: absolute;
+      top: 10px;
+      bottom: 0;
+      border-left: 1px solid var(--border-subtle);
+      pointer-events: none;
+    }
+    .sl-global-ruler__tick.is-major {
+      top: 0;
+      border-color: var(--border-default);
+      padding-left: var(--space-1);
+      color: var(--foreground-muted);
+      font: var(--type-mono);
+      white-space: nowrap;
+    }
+    .sl-global-ruler__brush {
+      position: absolute;
+      inset-block: 2px;
+      min-width: 3px;
+      border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent);
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--accent) 20%, transparent);
+      box-sizing: border-box;
+    }
+    .sl-global-ruler:has(.sl-global-ruler__brush:not([hidden])) { cursor: pointer; }
+    .canvas-stage canvas { touch-action: none; }
+    .timeline-scroll {
+      position: absolute;
+      bottom: 0;
+      right: var(--space-3);
+      height: 14px;
+      overflow: auto hidden;
+      scrollbar-width: thin;
+      cursor: default;
+    }
+    .timeline-scroll > div { height: 1px; }
+
+    #header-viewport-meta { flex: none; margin-left: auto; }
+
+    /* Keep the line number and the comparison in view even for generated names. */
+    .linkage-tooltip {
+      box-sizing: border-box;
+      width: min(340px, calc(100vw - 16px));
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .linkage-tooltip .pto-swimlane-task-tooltip__key {
+      flex: none;
+      color: var(--foreground-secondary);
+      text-transform: none;
+      letter-spacing: normal;
+    }
+    .linkage-tooltip .pto-swimlane-task-tooltip__value { min-width: 0; text-align: right; }
+    .tip-position { display: flex; align-items: baseline; gap: var(--space-2); }
+    .tip-file {
+      min-width: 0;
+      direction: rtl;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tip-line { flex: none; white-space: nowrap; font-family: var(--font-sans); }
+    .tip-peers {
+      margin-top: var(--space-2);
+      padding-top: var(--space-2);
+      border-top: 1px solid var(--border-default);
+    }
+
+    .master-detail-stack {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .master-section {
+      flex: 1 1 54%;
+      min-height: 180px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .master-section.is-full {
+      flex: 1 1 100%;
+    }
+
+    .canvas-stage {
+      flex: 1 1 auto;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+      cursor: default;
+      user-select: none;
+    }
+
+    #instruction-match {
+      padding: var(--space-1) var(--space-3);
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--surface-2);
+      color: var(--foreground-secondary);
+      font: var(--text-body-sm);
+      overflow-wrap: anywhere;
+    }
+
+    .canvas-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .axis-file-name {
+      position: absolute;
+      inset: 0 auto auto 0;
+      box-sizing: border-box;
+      padding: 0 6px 0 10px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: default;
+      color: var(--foreground);
+      font: var(--ide-frame-title-font);
+    }
+
+    /* Drag & drop overlay */
+    .drop-overlay {
+      position: absolute;
+      inset: 8px;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+      border-radius: var(--radius-lg);
+      background: color-mix(in srgb, var(--primary) 16%, var(--surface-2));
+      box-shadow: inset 0 0 0 2px var(--primary);
+      pointer-events: none;
+      text-align: center;
+      padding: var(--space-4);
+    }
+
+    .drop-overlay[hidden] {
+      display: none;
+    }
+
+    .drop-overlay__title {
+      margin: 0;
+      color: var(--foreground);
+      font: var(--type-title-3);
+    }
+
+    .drop-overlay__desc {
+      margin: 0;
+      color: var(--foreground-secondary);
+      font: var(--type-body);
+    }
+
+    /* Adapter status toast */
+    .adapter-toast {
+      position: absolute;
+      right: 14px;
+      top: 10px;
+      z-index: 35;
+      max-width: 480px;
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius-md);
+      background: var(--surface-2);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0 0 1px var(--border-default);
+      color: var(--foreground);
+      font: var(--type-body-sm);
+    }
+
+    .adapter-toast[hidden] {
+      display: none;
+    }
+
+    .adapter-toast.is-error {
+      color: var(--danger);
+    }
+
+    /* Lens bridge + middle linkage control bar */
+    .linkage-bridge-wrap {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .linkage-bridge-wrap[hidden] {
+      display: none;
+    }
+
+    .lens-bridge-svg {
+      display: block;
+      width: 100%;
+      height: 22px;
+      pointer-events: none;
+      background: transparent;
+    }
+
+    .linkage-bar {
+      min-height: 36px;
+      padding: 4px var(--space-3);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      background: var(--surface-2);
+      border-top: 1px solid var(--border-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: ns-resize;
+    }
+
+    .linkage-bar__left,
+    .linkage-bar__right {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+      flex-wrap: wrap;
+      cursor: default;
+    }
+
+    .linkage-focus-meta {
+      color: var(--foreground);
+      font: var(--type-mono);
+      white-space: nowrap;
+    }
+
+    /* Keep native selects for keyboard and file-picker activation. Draw the
+       chevron inside the same inset in both themes, clear of long file names. */
+    .select-shell {
+      position: relative;
+      display: inline-flex;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .select-shell::after {
+      content: "";
+      position: absolute;
+      right: var(--space-3);
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border: solid var(--foreground);
+      border-width: 0 1.5px 1.5px 0;
+      transform: translateY(-70%) rotate(45deg);
+      pointer-events: none;
+    }
+    .select-shell:has(select:disabled)::after { opacity: 0.45; }
+    .core-select {
+      appearance: none;
+      -webkit-appearance: none;
+      min-width: 0;
+      text-overflow: ellipsis;
+      height: 24px;
+      padding: 0 32px 0 var(--space-2);
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background: var(--surface-3);
+      color: var(--foreground);
+      font: var(--type-mono);
+      cursor: pointer;
+    }
+
+    @media (forced-colors: active) {
+      .select-shell::after { display: none; }
+      .core-select { appearance: auto; padding-right: var(--space-2); }
+    }
+
+    .linkage-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border: 0;
+      border-radius: var(--radius-pill);
+      background: var(--surface-3);
+      color: var(--foreground-secondary);
+      font: var(--type-micro);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .linkage-badge.is-relative {
+      color: var(--warning);
+    }
+
+    .linkage-badge.is-absolute {
+      color: var(--success);
+    }
+
+    .detail-section {
+      flex: 0 0 46%;
+      min-height: 170px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .detail-section[hidden] {
+      display: none;
+    }
+
+    .detail-empty-banner {
+      padding: var(--space-4);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+      color: var(--foreground-secondary);
+      font: var(--type-body);
+    }
+
+    .detail-empty-banner[hidden] {
+      display: none;
+    }
+
+    /* Floating bubble quick-judge popover */
+    .bubble-popover {
+      position: absolute;
+      z-index: 25;
+      min-width: 300px;
+      max-width: 400px;
+      padding: var(--space-3);
+      border-radius: var(--radius-lg);
+      background: var(--surface-2);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 0 0 1px var(--border-default);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .bubble-popover[hidden] {
+      display: none;
+    }
+
+    .bubble-popover__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+    }
+
+    .bubble-popover__title {
+      color: var(--foreground);
+      font: var(--type-title-3);
+      margin: 0;
+    }
+
+    .bubble-popover__type {
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--surface-3);
+      color: var(--warning);
+      font: var(--type-micro);
+    }
+
+    .bubble-popover__type.is-danger {
+      color: var(--danger);
+    }
+
+    .bubble-popover__desc {
+      margin: 0;
+      color: var(--foreground-secondary);
+      font: var(--type-body);
+    }
+
+    .bubble-popover__metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+      color: var(--foreground-muted);
+      font: var(--type-mono);
+    }
+
+    .bubble-popover__actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: var(--space-2);
+      padding-top: var(--space-1);
+    }
+
+    /* The whole report scrolls together, as in the published profiler. */
+    #inspBody .sl-kv-key { flex-shrink: 0; }
+    #inspBody .sl-report-tabs:has([data-task-report-tab]) { gap: var(--space-4); }
+    #inspBody .sl-report-tab:focus-visible { outline-offset: -2px; }
+    #trace-evidence:not(:empty) { margin-bottom: var(--space-3); }
+    #file-viewer { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+    #file-viewer .source-frames { padding: 0 0 var(--space-2); }
+    #file-viewer .source-empty-note { font: var(--text-body-sm); }
+    #file-viewer .source-code-list {
+      flex: none;
+      height: clamp(240px, 52vh, 760px);
+      min-width: 0;
+    }
+    /* Let global source browsing use the space below the tabs. In a task,
+       keep the file independently scrollable below the stack and raw args. */
+    #inspBody:has(#task-summary[hidden] ~ #panel-source:not([hidden])),
+    #task-summary[hidden] ~ #panel-source {
+      display: flex;
+      flex-direction: column;
+    }
+    #task-summary[hidden] ~ #panel-source,
+    #task-summary[hidden] ~ #panel-source #file-viewer,
+    #task-summary[hidden] ~ #panel-source .source-code-list {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    #task-summary[hidden] ~ #panel-source .source-code-list { height: auto; min-height: 160px; }
+    #inspBody #inspector-tabs { flex-shrink: 0; }
+    .inspector-raw summary, .source-stack summary { cursor: pointer; color: var(--foreground-secondary); font: var(--text-body-sm); }
+    .source-stack .callstack-frame { background: var(--surface-3); }
+    .source-stack .callstack-frame:hover { background: var(--surface-4); }
+    #panel-ai .sl-insp-hint, #panel-ai .sl-suggestion-card { overflow-wrap: anywhere; }
+    #panel-ai .sl-insp-hint, #panel-ai .sl-report-card__title { margin: 0; }
+    #panel-ai .sl-suggestion-card .sl-action-row { margin-top: var(--space-2); }
+    #panel-ai .attribution-note { margin-bottom: var(--space-3); }
+    .pto-ide-frame__activity-rail .pto-ide-frame__rail-button.is-selected {
+      background: var(--surface-4); color: var(--foreground);
+    }
+    .pto-ide-frame__activity-rail .pto-ide-frame__rail-button.is-selected .pto-ide-frame__rail-icon { stroke: currentColor; }
+    .source-frames { flex: none; display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle);
+      color: var(--foreground-secondary); font: var(--type-label); }
+    .source-frames .select-shell { flex: 1; }
+    #source-frame { width: 100%; }
+    .callstack-frame > span:last-child { flex-shrink: 0; }
+
+    /* Source code viewer with CodeLens reverse mapping */
+    .source-toolbar {
+      flex: none;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-2);
+    }
+    #file-tabs { justify-self: start; }
+    #source-name {
+      font: var(--type-mono);
+      color: var(--foreground-secondary);
+      overflow-wrap: anywhere;
+    }
+    #source-warning { color: var(--foreground-secondary); font: var(--type-label); overflow-wrap: anywhere; }
+
+    .source-code-list {
+      --gutter: 6ch;
+      overflow: auto;
+      overscroll-behavior-x: contain;
+      padding-block: var(--space-2);
+      border-radius: var(--radius-md);
+      background: var(--surface-2);
+      font: var(--type-mono);
+      container-type: inline-size;
+    }
+
+    /* One horizontal scroll range for the file, including short rows. */
+    .source-code-list.is-file {
+      display: grid;
+      grid-template-columns: max-content;
+      align-content: start;
+    }
+    .source-row {
+      display: grid;
+      min-width: 100cqw;
+      grid-template-columns: var(--gutter) 1fr;
+      column-gap: var(--space-2);
+      padding-right: var(--space-3);
+      background: var(--surface-2);
+      line-height: 21px;
+    }
+    .source-row:hover { background: color-mix(in srgb, var(--foreground) 4%, var(--surface-2)); }
+    .source-row.is-hotspot { background: color-mix(in srgb, var(--warning) 8%, var(--surface-2)); }
+    .source-row.is-active { background: color-mix(in srgb, var(--primary) 18%, var(--surface-2)); }
+
+    .source-row__num {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      grid-row: 1 / 3;
+      align-self: stretch;
+      background: inherit;
+      text-align: right;
+      user-select: none;
+      padding-right: var(--space-2);
+      border-right: 1px solid var(--border-subtle);
+    }
+    .source-row.is-active .source-row__num { font-weight: 600; }
+    .source-row__code { grid-column: 2; width: max-content; }
+    .source-lenses {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-1);
+    }
+    .source-row .source-lenses {
+      grid-column: 2;
+      justify-self: start;
+      position: sticky;
+      left: calc(var(--gutter) + var(--space-2));
+      max-width: calc(100cqw - var(--gutter) - var(--space-2) - var(--space-3));
+      padding-block: 1px var(--space-1);
+    }
+    .source-index-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-2);
+      padding: var(--space-3);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .source-index-item code { overflow-x: auto; overscroll-behavior-x: contain; }
+    .source-index-item__loc button {
+      display: block;
+      direction: rtl;
+      max-width: 100%;
+      height: auto;
+      text-align: start;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .source-code-list.is-panning, .source-code-list.is-panning * {
+      cursor: grabbing;
+      user-select: none;
+    }
+
+    .source-index-item.is-active {
+      background: color-mix(in srgb, var(--primary) 16%, transparent);
+    }
+
+    .source-index-item__loc {
+      direction: rtl;
+      text-align: left;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--foreground);
+      font: var(--type-mono);
+    }
+
+    .source-empty-note {
+      padding: var(--space-4);
+      color: var(--foreground-secondary);
+      font: var(--type-body);
+    }
+
+    .codelens-btn {
+      flex: 0 0 auto;
+      padding: 2px 8px;
+      border: 0;
+      border-radius: var(--radius-pill);
+      background: var(--surface-3);
+      color: var(--foreground-secondary);
+      font: var(--type-label);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .codelens-btn:hover {
+      background: var(--surface-4);
+      color: var(--foreground);
+    }
+
+    .codelens-btn.is-warn {
+      color: var(--warning);
+    }
+
+    .codelens-btn.is-danger {
+      color: var(--danger);
+    }
+
+    .callstack-list {
+      margin: var(--space-2) 0 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .callstack-frame {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      color: var(--foreground-secondary);
+      font: var(--type-mono);
+      cursor: pointer;
+    }
+
+    .callstack-frame:hover {
+      background: var(--surface-3);
+      color: var(--foreground);
+    }
+
+    .callstack-frame.is-primary {
+      box-shadow: inset 2px 0 0 var(--primary);
+      color: var(--foreground);
+    }
+
+    .raw-args-pre {
+      margin: var(--space-2) 0 0;
+      padding: var(--space-2);
+      border-radius: var(--radius-md);
+      background: var(--surface-2);
+      color: var(--foreground-secondary);
+      font: var(--type-mono);
+      overflow: auto;
+      max-height: 220px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Legend strip */
+    .legend-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-3);
+      font: var(--type-micro);
+    }
+
+    .legend-detail {
+      border-left: 1px solid var(--border-default);
+      padding-left: var(--space-3);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--foreground-secondary);
+      font: var(--type-micro);
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      flex: 0 0 auto;
+    }
+
+    .legend-gap {
+      box-sizing: border-box;
+      width: 15px;
+      border: 1px dashed #d99338;
+      background: rgba(255, 170, 59, 0.12);
+    }
+
+    /* Status strip */
+    .status-group {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-3);
+      min-width: 0;
+    }
+
+    .demo-host [hidden] { display: none !important; }
+    .demo-host { height: 100dvh; }
+    .bubble-popover { min-width: 0; width: min(400px, calc(100% - 24px)); max-height: calc(100% - 12px); overflow: auto; }
+    .bubble-popover, .adapter-toast { overflow-wrap: anywhere; }
+    .core-select { max-width: 100%; }
+    #empty-master { position: absolute; top: 45%; left: 30%; }
+    .linkage-badge { font: var(--type-label); }
+    .linkage-focus-meta, .core-select { font-size: 12px; }
+    .master-detail-stack { overflow: auto; }
+    .detail-empty-banner { flex-wrap: wrap; overflow: auto; }
+    .pto-ide-frame__status-strip { overflow: auto; white-space: nowrap; }
+    .status-group { flex: none; }
+    .legend-strip { flex-wrap: nowrap; }
+    body:has(.pdl-shell--compact) .pto-ide-frame__status-strip { min-height: 56px; padding-left: 32px; }
+    /* Anchor the related menu above the whole compact navigation, clear of Home. */
+    body .pdl-shell--compact .pdl-shell__related { position: static; }
+    .pto-ide-frame__split:has(#demo-inspector-pane[hidden]) [data-ide-pane="editor-preview"] { flex: 1 1 auto !important; }
+    .pto-ide-frame__topbar { padding-inline-start: var(--space-4); }
+    .toolkit-name { white-space: nowrap; color: var(--foreground); font: var(--ide-frame-title-font); }
+    #case-select { min-width: 0; text-overflow: ellipsis; font: var(--ide-frame-title-font); }
+    .callstack-frame { overflow-wrap: anywhere; }
+    @media (max-width: 1160px) {
+      .pto-ide-frame__topbar-center { display: none; }
+    }
+    @media (max-width: 920px) {
+      .pto-ide-frame__topbar-right { flex: none; }
+      .pto-ide-frame__split { flex-direction: column; overflow-y: auto; }
+      .pto-ide-frame__split > .pto-workbench-shell__split-gutter { display: none; }
+      .pto-ide-frame__split > [data-ide-pane] { width: 100% !important; min-width: 0 !important; flex: 1 0 auto !important; }
+      .pto-ide-frame__split > [data-ide-pane="editor-preview"] { min-height: 620px; }
+      #demo-inspector-pane { min-height: 360px; height: 55vh; }
+      #demo-explorer-pane { min-height: 248px; }
+      .linkage-bar { flex-wrap: nowrap; overflow-x: auto; }
+      .timeline-toolbar { overflow-x: auto; }
+      .timeline-toolbar__group, .linkage-bar__left, .linkage-bar__right { flex: none; flex-wrap: nowrap; }
+    }
+    @media (max-width: 450px) {
+      .pto-ide-frame__topbar { flex-wrap: wrap; padding-block: var(--space-1); gap: var(--space-1); }
+      .pto-ide-frame__topbar-left { flex: 1 1 auto; }
+    }
+  </style>
+</head>
+<body>
+  <input class="sr-only-input" type="file" id="input-master-json" multiple accept=".json,.py,.cpp,.cce,.h,.hpp,.cc,.c">
+  <input class="sr-only-input" type="file" id="input-detail-json" multiple accept=".json,.py,.cpp,.cce,.h,.hpp,.cc,.c">
+
+  <input class="sr-only-input" type="file" id="input-folder" webkitdirectory multiple>
+
+  <div class="demo-host">
+    <section
+      class="pto-ide-frame"
+      data-ide-frame
+      data-host="standalone"
+      data-cursor-dots="true"
+      data-explorer-collapsed="true"
+      aria-label="PyPTO Toolkit Swimlane & Instruction Linkage Workbench"
+    >
+      <!-- Transparent IDE Topbar -->
+      <header class="pto-ide-frame__topbar pto-ide-frame__standalone-chrome">
+        <div class="pto-ide-frame__topbar-left">
+          <span class="toolkit-name" data-ide-slot="host-chip">PyPTO Toolkit</span>
+          <div class="pto-ide-frame__workspace select-shell" data-ide-slot="workspace-switcher">
+            <select id="case-select" class="core-select" aria-label="切换运行数据或打开本地目录">
+              <option value="case2">Case 2 · 源码与 CCE</option>
+              <option value="case1">Case 1</option>
+              <option value="local" disabled hidden>本地运行</option>
+              <option value="folder">打开目录…</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="pto-ide-frame__topbar-center">
+          <div class="pto-ide-frame__search" data-ide-slot="global-search" aria-label="Trace search hint">
+            <svg class="pto-ide-frame__search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+            <span>拖动平移 · Ctrl / ⌘ + 滚轮缩放 · 点击空白取消选中</span>
+          </div>
+        </div>
+
+        <div class="pto-ide-frame__topbar-right">
+          <div class="pto-ide-frame__window-actions" data-ide-slot="window-controls" aria-label="Window controls">
+            <button class="btn btn-sm btn-ghost" id="btn-theme-toggle" type="button" title="切换浅色/深色主题">浅色</button>
+            <span class="pto-ide-frame__window-separator" aria-hidden="true"></span>
+            <button
+              class="pto-ide-frame__window-action"
+              type="button"
+              data-ide-toggle="explorer"
+              aria-label="切换文件树"
+              aria-controls="demo-explorer-pane"
+              aria-expanded="false"
+              aria-pressed="false"
+              title="Explorer"
+            >
+              <svg class="pto-ide-frame__window-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <path d="M9 3v18"></path>
+              </svg>
+            </button>
+            <button
+              class="pto-ide-frame__window-action"
+              id="btn-toggle-detail-top"
+              type="button"
+              aria-label="切换核内指令图"
+              aria-controls="detail-section"
+              aria-expanded="false"
+              aria-pressed="false"
+              title="核内指令图"
+            >
+              <svg class="pto-ide-frame__window-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <path d="M3 15h18"></path>
+              </svg>
+            </button>
+            <button
+              class="pto-ide-frame__window-action is-selected"
+              id="btn-toggle-inspector"
+              type="button"
+              aria-label="切换性能统计与任务信息"
+              aria-controls="demo-inspector-pane"
+              aria-expanded="true"
+              aria-pressed="true"
+              title="性能统计与任务信息"
+            >
+              <svg class="pto-ide-frame__window-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <path d="M15 3v18"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- IDE Body -->
+      <div class="pto-ide-frame__body">
+        <!-- Standard 4-button Activity Rail -->
+        <nav class="pto-ide-frame__activity-rail pto-ide-frame__standalone-chrome" data-ide-slot="activity-rail" aria-label="Activity rail">
+          <button
+            class="btn btn-icon btn-ghost pto-ide-frame__rail-button"
+            type="button"
+            data-ide-toggle="explorer"
+            aria-label="Toggle file explorer"
+            aria-controls="demo-explorer-pane"
+            aria-expanded="false"
+            aria-pressed="false"
+            title="Explorer"
+          >
+            <svg class="pto-ide-frame__rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9l-.81-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
+            </svg>
+          </button>
+          <button class="btn btn-icon btn-ghost pto-ide-frame__rail-button" id="rail-btn-ai" type="button" aria-label="优化" title="优化 · 规则线索">
+            <svg class="pto-ide-frame__rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+          </button>
+          <button class="btn btn-icon btn-ghost pto-ide-frame__rail-button" id="rail-btn-source" type="button" aria-label="溯源" title="溯源 · 算子源码与 CCE">
+            <svg class="pto-ide-frame__rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="18" cy="18" r="3"></circle>
+              <circle cx="6" cy="6" r="3"></circle>
+              <path d="M13 6h3a2 2 0 0 1 2 2v7"></path>
+              <path d="M6 9v12"></path>
+            </svg>
+          </button>
+          <button class="btn btn-icon btn-ghost pto-ide-frame__rail-button" id="rail-btn-detail" type="button" aria-label="Terminal" title="切换核内指令图">
+            <svg class="pto-ide-frame__rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+              <path d="m7 9 3 3-3 3"></path>
+              <path d="M12 15h5"></path>
+            </svg>
+          </button>
+        </nav>
+
+        <!-- Workarea -->
+        <div class="pto-ide-frame__workarea">
+          <div
+            class="pto-ide-frame__split"
+            data-ide-split="standalone-main"
+            data-split-direction="horizontal"
+            data-sizes="18,54,28"
+            data-pixel-sizes="240"
+            data-min-size="180,440,300"
+            data-storage-key="pypto-pipeline-instr-linkage-v3"
+          >
+            <!-- Left Explorer Pane (collapsed by default) -->
+            <aside class="pto-ide-frame__pane pto-ide-frame__explorer" data-ide-pane="explorer" id="demo-explorer-pane" hidden>
+              <header class="pto-ide-frame__pane-header" data-ide-slot="navigation-header">
+                <span class="pto-ide-frame__pane-title">Explorer</span>
+                <span class="pto-ide-frame__pane-meta" id="explorer-dataset-meta">Case 2</span>
+              </header>
+              <div class="pto-ide-frame__pane-body" data-ide-slot="navigation">
+                <div class="explorer-tree">
+                  <div class="explorer-group-label">Active Files</div>
+                  <div class="explorer-item is-selected" id="exp-master-name">
+                    <span class="explorer-item__name">pipeline.perfetto.json</span>
+                    <span class="explorer-item__tag">流水图</span>
+                  </div>
+                  <div class="explorer-item" id="exp-detail-name">
+                    <span class="explorer-item__name">trace.json</span>
+                    <span class="explorer-item__tag">指令图</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            <!-- Center Master-Detail Swimlane & Instruction Pane -->
+            <section class="pto-ide-frame__pane" data-ide-pane="editor-preview">
+              <header class="pto-ide-frame__pane-header" data-ide-slot="preview-header">
+                <span class="pto-ide-frame__pane-title">Pipeline &amp; Instruction View</span>
+                <span class="pto-ide-frame__pane-meta" id="header-viewport-meta"></span>
+              </header>
+
+              <div class="pto-ide-frame__pane-body timeline-pane-body" data-ide-slot="preview">
+                <div class="adapter-toast" id="adapter-toast" hidden role="status"></div>
+
+                <!-- Timeline controls -->
+                <div class="timeline-toolbar">
+                  <div class="timeline-toolbar__group">
+                    <div class="segmented-control segmented-control-muted" id="color-mode-control" role="tablist" aria-label="任务染色模式">
+                      <button class="btn btn-sm is-selected" type="button" data-color-mode="engine">执行域</button>
+                      <button class="btn btn-sm" type="button" data-color-mode="source">源码归属</button>
+                      <button class="btn btn-sm" type="button" data-color-mode="heat">瓶颈热力</button>
+                    </div>
+                    <button class="btn btn-sm" id="toggle-instructions" type="button" aria-controls="detail-section" aria-expanded="false">展开指令图</button>
+                  </div>
+
+                  <div class="sl-zoom-control" title="滑杆缩放 100%–1600%。按住 Ctrl 或 ⌘ 滚动可继续放大，点击百分比查看全程。">
+                    <label class="sl-zoom-label" for="zoomSlider">缩放</label>
+                    <button class="btn btn-icon btn-ghost" id="zoomOut" type="button" aria-label="缩小">−</button>
+                    <input class="sl-zoom-slider" id="zoomSlider" type="range" min="100" max="1600" step="5" value="100">
+                    <button class="btn btn-icon btn-ghost" id="zoomIn" type="button" aria-label="放大">+</button>
+                    <button class="sl-zoom-readout" id="zoomReadout" type="button" title="查看全程">100%</button>
+                  </div>
+                </div>
+
+                <!-- Master-Detail Stack -->
+                <div class="master-detail-stack" id="master-detail-stack">
+                  <!-- Master Section: Task-level Pipeline Swimlane -->
+                  <div class="master-section is-full" id="master-section">
+                    <div class="sl-global-band">
+                      <span class="sl-global-label">全局时间</span>
+                      <div class="sl-global-ruler" id="globalRulerScale" title="单击定位，拖动视口平移" aria-label="全局时间尺">
+                        <div id="globalRulerTicks"></div>
+                        <div class="sl-global-ruler__brush" id="globalRulerBrush" hidden></div>
+                      </div>
+                    </div>
+                    <div class="canvas-stage" id="master-stage" tabindex="0" role="group" aria-label="流水图，可拖动平移，按住 Ctrl 或 ⌘ 滚轮缩放，点击空白取消选中">
+                      <canvas id="master-canvas"></canvas>
+                      <span class="axis-file-name" id="master-file-name"></span>
+                      <button class="btn btn-sm" type="button" id="empty-master" hidden>打开 pipeline.perfetto.json 查看流水图</button>
+                      <div class="drop-overlay" id="master-drop-overlay" hidden>
+                        <h3 class="drop-overlay__title">释放以加载流水图 JSON</h3>
+                        <p class="drop-overlay__desc">可同时拖入 pipeline.perfetto.json、trace.json 和源码文件。</p>
+                      </div>
+                      <!-- Bubble Quick-Judge Popover -->
+                      <div class="bubble-popover" id="bubble-popover" hidden role="dialog" aria-label="空泡初判摘要">
+                        <div class="bubble-popover__head">
+                          <h3 class="bubble-popover__title" id="bubble-pop-title">空泡初判</h3>
+                          <span class="bubble-popover__type" id="bubble-pop-type">空泡候选</span>
+                        </div>
+                        <p class="bubble-popover__desc" id="bubble-pop-desc"></p>
+                        <div class="bubble-popover__metrics" id="bubble-pop-metrics"></div>
+                        <div class="bubble-popover__actions">
+                          <button class="btn btn-sm btn-ghost" id="btn-bubble-close" type="button">关闭</button>
+                          <button class="btn btn-sm btn-solid" id="btn-bubble-drill" type="button">追因下钻</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Lens Bridge & Linkage Control Bar -->
+                  <div class="linkage-bridge-wrap" id="linkage-bridge-wrap" hidden>
+                    <svg class="lens-bridge-svg" id="lens-bridge-svg" preserveAspectRatio="none" aria-hidden="true"></svg>
+                    <div class="linkage-bar" id="linkage-bar" title="上下拖拽可调整主从分栏高度">
+                      <div class="linkage-bar__left">
+                        <span class="select-shell"><select class="core-select" id="detail-core-select" aria-label="选择核内指令子核"></select></span>
+                        <span class="linkage-focus-meta" id="linkage-focus-meta"></span>
+                        <button class="linkage-badge is-absolute" id="btn-timebase-toggle" type="button" title="切换指令图刻度，从记录或当前窗口起点计时">从记录起点计时</button>
+                      </div>
+                      <div class="linkage-bar__right">
+                        <div class="segmented-control segmented-control-muted" id="sync-mode-control" role="tablist" aria-label="主从缩放同步模式">
+                          <button class="btn btn-sm is-selected" type="button" data-sync-mode="lens">透镜同步</button>
+                          <button class="btn btn-sm" type="button" data-sync-mode="locked">1:1 锁定</button>
+                          <button class="btn btn-sm" type="button" data-sync-mode="free">独立探索</button>
+                        </div>
+                        <button class="btn btn-sm" id="btn-realign" type="button" hidden>一键重对齐</button>
+                        <button class="btn btn-sm btn-ghost" id="btn-collapse-detail" type="button">收起</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Detail Section: Instruction-level Hardware Pipe Swimlane -->
+                  <div class="detail-section" id="detail-section" hidden>
+                    <div id="instruction-match" role="status" hidden></div>
+                    <div class="detail-empty-banner" id="detail-empty-banner" hidden>
+                      <span>尚未加载指令图。请选择同次运行的 trace.json。</span>
+                      <button class="btn btn-sm" id="empty-detail" type="button">选择 trace.json</button>
+                    </div>
+                    <div class="canvas-stage" id="detail-stage" tabindex="0" role="group" aria-label="指令图，可拖动平移，按住 Ctrl 或 ⌘ 滚轮缩放，点击空白取消选中">
+                      <canvas id="detail-canvas"></canvas>
+                      <span class="axis-file-name" id="detail-file-name"></span>
+                      <div class="drop-overlay" id="detail-drop-overlay" hidden>
+                        <h3 class="drop-overlay__title">释放以加载核内指令图 JSON</h3>
+                        <p class="drop-overlay__desc">按子核和通道展示 trace.json。可同时拖入流水图和源码文件。</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- The published profiler keeps a stable heading and places the task summary before its tabs. -->
+            <aside class="pto-ide-frame__pane" data-ide-pane="inspector" id="demo-inspector-pane">
+              <header class="pto-ide-frame__pane-header" data-ide-slot="inspector-header">
+                <h2 class="pto-ide-frame__pane-title" id="inspector-title">性能统计</h2>
+              </header>
+              <div class="sl-insp-body" id="inspBody" data-ide-slot="inspector">
+                <section class="sl-task-summary" id="task-summary" hidden></section>
+                <div class="sl-report-tabs" id="inspector-tabs" role="tablist" aria-label="性能统计视图"></div>
+                <div id="panel-detail" role="tabpanel" aria-labelledby="tab-detail">
+                  <div class="sl-task-tab-panel" id="detail-inspector-content"></div>
+                </div>
+                <div class="sl-task-tab-panel" id="panel-latency" role="tabpanel" aria-labelledby="tab-latency" hidden></div>
+                <div id="panel-pmu" role="tabpanel" aria-labelledby="tab-pmu" hidden></div>
+                <div id="panel-core" role="tabpanel" aria-labelledby="tab-core" hidden></div>
+                <div id="panel-source" role="tabpanel" aria-labelledby="tab-source" hidden>
+                  <div id="trace-evidence"></div>
+                  <section id="file-viewer" aria-label="算子源码与 CCE">
+                    <label class="source-frames" id="source-frames" hidden>关联位置<span class="select-shell"><select class="core-select" id="source-frame"></select></span></label>
+                    <div class="source-toolbar">
+
+                      <div id="file-tabs" class="segmented-control segmented-control-muted" aria-label="文件角色" hidden>
+                        <button type="button" class="btn btn-sm" data-role="源码">源码</button>
+                        <button type="button" class="btn btn-sm" data-role="CCE">CCE</button>
+                        <button type="button" class="btn btn-sm" data-role="">位置索引</button>
+                      </div>
+                      <span id="source-name" hidden></span>
+                      <span id="source-warning" role="status" hidden></span>
+                    </div>
+                    <div class="source-code-list" id="source-code-list" role="region" aria-label="代码与位置索引" aria-description="左右拖动查看长行。按住 Alt 或 Option 拖动可选取文本。" tabindex="0"></div>
+                  </section>
+                </div>
+
+                <div id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+                  <div class="attribution-note sl-insp-hint" id="attribution-note"></div>
+                  <div class="ai-list" id="ai-card-list"></div>
+                </div>
+
+              </div>
+            </aside>
+          </div>
+
+          <!-- Low-density Status Strip -->
+          <footer class="pto-ide-frame__status-strip pto-ide-frame__standalone-chrome" data-ide-slot="status">
+            <div class="status-group">
+              <span id="status-legend-slot" class="legend-strip"></span>
+            </div>
+            <div class="status-group">
+              <span id="status-viewport-lock">跳转源码保留当前视野</span>
+              <span id="status-cursor-time">t = —</span>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="../../_shared/pto/patterns/workbench-shell/pattern.js"></script>
+  <script src="../../_shared/pto/patterns/ide-frame/pattern.js"></script>
+  <script src="../../_shared/pto/patterns/swimlane-task/pattern.js"></script>
+  <script src="trace-adapter.js"></script>
+  <script src="source-syntax.js"></script>
+  <script src="timeline-viewport.js"></script>
+  <script src="performance-stats.js"></script>
+  <script src="flow-neighborhood.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      const frameEl = document.querySelector('[data-ide-frame]');
+      if (window.PtoIdeFrame && frameEl) {
+        window.PtoIdeFrame.init(frameEl);
+      }
+
+      if (frameEl) {
+        frameEl.addEventListener('pointermove', (e) => {
+          const rect = frameEl.getBoundingClientRect();
+          frameEl.style.setProperty('--ide-cursor-x', `${e.clientX - rect.left}px`);
+          frameEl.style.setProperty('--ide-cursor-y', `${e.clientY - rect.top}px`);
+          frameEl.style.setProperty('--ide-cursor-alpha', '0.14');
+          frameEl.style.setProperty('--ide-dot-opacity', '0.32');
+        });
+        frameEl.addEventListener('pointerleave', () => {
+          frameEl.style.setProperty('--ide-cursor-alpha', '0');
+          frameEl.style.setProperty('--ide-dot-opacity', '0');
+        });
+      }
+
+      // =========================================================================
+      // 1. Constants and Perfetto cname palette
+      // =========================================================================
+      const LABEL_COL_W = 156;
+      const AXIS_H = 26;
+      const ROW_H = 38;
+      const DETAIL_ROW_H = 34;
+
+      // Reserve a distinct instruction color. Perfetto cname colors can be
+      // shared by moves and waits and carry no evidence of blocking.
+      const WAIT_COLOR = '#cf65ad';
+      const HEAT_COLORS = { danger: '#e45878', warning: '#d99338', normal: '#4a505c' };
+      const PERFETTO_CNAME_COLORS = {
+        good: '#4a9568',
+        thread_state_runnable: '#59a66b',
+        thread_state_running: '#4d70ba',
+        thread_state_iowait: '#ba8053',
+        thread_state_unknown: '#735bb4',
+        heap_dump_child_node_arrow: '#6b8bd6',
+        startup: '#45a2ad',
+        background_memory_dump: '#8d6bc7',
+        rail_response: '#d99338',
+        terrible: '#e45878',
+        bad: '#d97048',
+      };
+
+      // =========================================================================
+      // 2. Trace adapter and local gap detection
+      // =========================================================================
+      const { fileRole, comparable, parseGoogleTraceFormat,
+        unpackCase, makeTimeline, readSources } = PipelineTrace;
+
+      function detectBubblesAndAttributions(parsed) {
+        const byLane = new Map();
+        parsed.items.forEach((t) => {
+          if (t.isMarker) return;
+          if (!byLane.has(t.lane)) byLane.set(t.lane, []);
+          byLane.get(t.lane).push(t);
+        });
+
+        const candidateBubbles = [];
+        const minGap = Math.max(0.2, parsed.totalDuration * 0.015);
+
+        // 1) Detect explicit long WAIT_* events
+        parsed.items.forEach((t) => {
+          if (t.isSyncWait && t.dur >= minGap) {
+            const isDanger = t.dur >= parsed.totalDuration * 0.05;
+            candidateBubbles.push({
+              id: `BBL-WAIT-${candidateBubbles.length + 1}`,
+              lane: t.lane,
+              laneLabel: t.laneLabel,
+              coreGroup: t.coreGroup,
+              start: t.start,
+              end: t.start + t.dur,
+              dur: t.dur,
+              category: '同步等待',
+              severity: isDanger ? 'danger' : 'warning',
+              title: `${t.laneLabel} · ${t.label} 等待 ${t.dur.toFixed(2)} ${parsed.timeUnit}`,
+              summary: `检测到显式核内同步等待指令 ${t.label}${t.pcAddr ? ` (${t.pcAddr})` : ''}，持续 ${t.dur.toFixed(2)} ${parsed.timeUnit}，建议核验上游 Pipe 或缓冲配置。`,
+              prevTaskId: t.id,
+              nextTaskId: t.id,
+              upstreamTaskId: null,
+              sourceLine: t.sourceLine,
+              sourceKey: t.sourceKey,
+              cceLine: t.cceLine,
+              pcAddr: t.pcAddr,
+            });
+          }
+        });
+
+        // Flow endpoints lie inside busy intervals. Never infer a dependency
+        // from proximity to a gap, particularly on densely populated pipes.
+        const incoming = new Map();
+        for (const flow of parsed.flows) {
+          if (!incoming.has(flow.toLane)) incoming.set(flow.toLane, []);
+          incoming.get(flow.toLane).push(flow);
+        }
+        // 2) Detect inter-event idle gaps per lane
+        byLane.forEach((list, laneId) => {
+          list.sort((a, b) => a.start - b.start);
+          let coveredUntil = list[0];
+          for (let i = 1; i < list.length; i += 1) {
+            const prev = coveredUntil;
+            const next = list[i];
+            if (next.start + next.dur > prev.start + prev.dur) coveredUntil = next;
+            const gapStart = prev.start + prev.dur;
+            const gap = next.start - gapStart;
+            if (gap >= minGap) {
+              const matchedFlow = incoming.get(laneId)?.find(f =>
+                f.toStart >= next.start && f.toStart <= next.start + next.dur);
+              const upstreamTask = matchedFlow && byLane.get(matchedFlow.fromLane)?.find(t =>
+                t.start <= matchedFlow.fromStart && t.start + t.dur >= matchedFlow.fromStart);
+              const laneLabel = prev.laneLabel || laneId;
+              const isDanger = gap >= parsed.totalDuration * 0.06;
+              candidateBubbles.push({
+                id: `BBL-${candidateBubbles.length + 1}`,
+                lane: laneId,
+                laneLabel,
+                coreGroup: prev.coreGroup,
+                start: gapStart,
+                end: next.start,
+                dur: gap,
+                category: matchedFlow ? '间隙后有连线' : '空泡候选',
+                severity: isDanger ? 'danger' : 'warning',
+                title: `${laneLabel} 出现 ${gap.toFixed(2)} ${parsed.timeUnit} 任务间隙`,
+                summary: matchedFlow
+                  ? `后续区间有来自 ${upstreamTask?.laneLabel || matchedFlow.fromLane} 的 ${matchedFlow.args?.kind || "flow"} 连线。连线可用于对照执行顺序，空闲原因仍需核验。`
+                  : `相邻事件 ${prev.label} → ${next.label} 间存在 ${gap.toFixed(2)} ${parsed.timeUnit} 空闲间隙，建议下钻核内指令图排查搬运或同步阻塞。`,
+                prevTaskId: prev.id,
+                nextTaskId: next.id,
+                upstreamTaskId: upstreamTask ? upstreamTask.id : null,
+                flow: matchedFlow,
+                sourceLine: next.sourceLine,
+                sourceKey: next.sourceKey,
+                cceLine: next.cceLine,
+                pcAddr: next.pcAddr,
+              });
+            }
+          }
+        });
+
+        candidateBubbles.sort((a, b) => b.dur - a.dur);
+        const topBubbles = candidateBubbles.slice(0, 12);
+
+        const aiCards = topBubbles.slice(0, 5).map((b, idx) => {
+          const aiId = `AI-AUTO-${idx + 1}`;
+          const nextTask = parsed.items.find((t) => t.id === b.nextTaskId);
+          if (nextTask) {
+            nextTask.severity = b.severity;
+          }
+          return {
+            id: aiId,
+            severity: b.severity,
+            severityLabel: b.prevTaskId === b.nextTaskId ? '同步等待' : '空泡候选',
+            title: b.title,
+            desc: b.summary,
+            evidence: `${b.laneLabel} · ${b.start.toFixed(2)}–${b.end.toFixed(2)} ${parsed.timeUnit}${b.sourceKey ? ` · ${b.prevTaskId === b.nextTaskId ? '等待切片' : '后一切片'} ${b.sourceKey}` : ''}`,
+            bubbleId: b.id,
+            core: b.coreGroup || b.lane,
+            sourceKey: b.sourceKey,
+            sourceLine: b.sourceLine,
+          };
+        });
+
+        if (aiCards.length === 0) {
+          const sorted = [...parsed.items].sort((a, b) => b.dur - a.dur).slice(0, 3);
+          sorted.forEach((t, idx) => {
+            t.severity = idx === 0 ? 'danger' : 'warning';
+            aiCards.push({
+              id: `AI-TASK-${idx + 1}`,
+              severity: t.severity,
+              severityLabel: '长耗时热点',
+              title: `${t.label} (${t.dur.toFixed(2)} ${parsed.timeUnit})`,
+              desc: `位于 ${t.laneLabel}，在流水图中耗时排名前列，建议结合核内指令与 args.code 调用栈定位热点。`,
+              evidence: `${t.laneLabel} · ${t.start.toFixed(2)}–${(t.start + t.dur).toFixed(2)} ${parsed.timeUnit}${t.pcAddr ? ` · ${t.pcAddr}` : ''}`,
+              bubbleId: null,
+              taskId: t.id,
+              core: t.coreGroup || t.lane,
+              sourceKey: t.sourceKey,
+              sourceLine: t.sourceLine,
+            });
+          });
+        }
+
+        return { bubbles: topBubbles, aiCards };
+      }
+
+      // =========================================================================
+      // 3. Keep both canvases empty until a real trace has loaded.
+      // =========================================================================
+      function emptyPipeline(detail) {
+        return {empty: true, items: [], lanes: [], flows: [], coreGroups: [], checksums: {},
+          minTsRaw: detail?.minTsRaw ?? 0, maxTsRaw: detail?.maxTsRaw ?? 0, timeUnit: 'μs'};
+      }
+
+      let dataset = {...makeTimeline(emptyPipeline(), null), preset: 'case2', sourceFiles: new Map(),
+        masterFileName: '', detailFileName: '', bubbles: [], aiAttributions: []};
+
+      // =========================================================================
+      // 4. Shared Colormap, Source Stats & Application State
+      // =========================================================================
+      const colormap = window.PtoSwimlaneTaskPattern.createTaskColormap();
+
+      let inspectorRun = null, inspectorSelection = null, inspectedItem = null, inspectorView = null;
+      let selectedInstruction = null;
+      let instructionMatch = null;
+      const revealRow = {master: -1, detail: -1};
+      const state = {
+        colorMode: 'engine',
+        syncMode: 'lens',
+        timeBase: 'absolute',
+        detailOpen: false,
+        inspectorTab: 'detail', connectionDepth: -1, pmuGroup: 2, coreSort: 'busy',
+        masterStart: 0.0,
+        masterEnd: dataset.totalDuration,
+        masterScrollY: 0,
+        detailCore: '',
+        detailStart: null,
+        detailEnd: null,
+        detailScrollY: 0,
+        selectedTaskId: null,
+        selectedInstrId: null,
+        selectedBubbleId: null,
+        highlightSourceKey: null,
+        hoveredMaster: null,
+        hoveredDetail: null,
+        cursorTime: null,
+      };
+
+      // A slice can reference several operations. Count it once per distinct location
+      // and per view. Never sum durations across locations or across the two traces.
+      const sourceKeyStats = new Map();
+      const sourceDocuments = new Map();
+      let sourceIssues = '';
+      let sourceView = null;
+      let renderedSourceView = null;
+      // Following a count is a timeline lookup. Keep the inspector's file,
+      // selected stack frame and scroll position independent of that lookup.
+      let sourceLookup = null;
+      const visibleSourceKey = () => sourceLookup ?? state.highlightSourceKey;
+
+      function matchesSource(item, key) {
+        return !!key && (item.sourceKey === key || !!item.callstack?.some(frame => frame.sourceKey === key));
+      }
+
+      function recomputeSourceStats() {
+        inspectorRun = null;
+        sourceKeyStats.clear();
+        sourceDocuments.clear();
+        sourceView = renderedSourceView = sourceLookup = null;
+        const paths = new Map();
+        function indexEvents(items, side) {
+          for (const item of items) {
+            const seen = new Set();
+            function add(key, name, path, line, raw) {
+              if (!key || seen.has(key)) return;
+              seen.add(key);
+              let entry = sourceKeyStats.get(key);
+              if (!entry) {
+                entry = { key, name, line, label: name && line != null ? name + ':' + line : key };
+                sourceKeyStats.set(key, entry);
+                if (!paths.has(name)) paths.set(name, new Set());
+                paths.get(name).add(path || name);
+              }
+              if (!entry.snippet && raw) {
+                entry.snippet = raw.match(/:\d+(?::\d+)?\s+(.+)$/)?.[1] || '';
+              }
+              const group = entry[side] ??= { tasks: [], totalDur: 0, maxSeverity: 'normal' };
+              group.tasks.push(item);
+              group.totalDur += item.dur;
+              if (item.severity === 'danger' || (item.severity === 'warning' && group.maxSeverity === 'normal')) {
+                group.maxSeverity = item.severity;
+              }
+            }
+            for (const frame of item.callstack || []) {
+              add(frame.sourceKey, frame.shortFile, frame.fullPath, frame.line, frame.raw);
+            }
+            add(item.sourceKey, item.sourceFile, item.fullSourceFile, item.sourceLine);
+          }
+        }
+        indexEvents(dataset.masterTasks, 'master');
+        indexEvents(dataset.instructionData.__ALL__ || [], 'detail');
+
+        for (const [name, file] of dataset.sourceFiles || []) {
+          const ambiguous = paths.get(name)?.size > 1;
+          const lines = new Map();
+          if (!ambiguous && file.verified !== false && file.text) {
+            const rows = file.text.split(/\r?\n/);
+            if (!rows.at(-1)) rows.pop();
+            rows.forEach((code, i) => lines.set(i + 1, code));
+          }
+          sourceDocuments.set(name, {
+            lines,
+            verified: file.verified, ambiguous, entries: new Map(),
+          });
+        }
+        sourceIssues = [...sourceDocuments].filter(([, doc]) => !doc.lines.size)
+          .map(([name, doc]) => name + ' · ' + (doc.ambiguous ? '同名路径，无法定位' :
+            doc.verified === false ? '校验不匹配，已停用正文定位' : '无可用正文')).join('。');
+        for (const entry of sourceKeyStats.values()) {
+          const doc = sourceDocuments.get(entry.name);
+          if (doc?.lines.has(entry.line)) doc.entries.set(entry.line, entry);
+        }
+      }
+      recomputeSourceStats();
+
+      // =========================================================================
+      // 5. DOM References
+      // =========================================================================
+      const masterStage = document.getElementById('master-stage');
+      const masterCanvas = document.getElementById('master-canvas');
+      const detailStage = document.getElementById('detail-stage');
+      const detailCanvas = document.getElementById('detail-canvas');
+      const masterSection = document.getElementById('master-section');
+      const detailSection = document.getElementById('detail-section');
+      const linkageBridgeWrap = document.getElementById('linkage-bridge-wrap');
+      const lensBridgeSvg = document.getElementById('lens-bridge-svg');
+      const detailCoreSelect = document.getElementById('detail-core-select');
+      const linkageFocusMeta = document.getElementById('linkage-focus-meta');
+      const btnTimebaseToggle = document.getElementById('btn-timebase-toggle');
+      const btnRealign = document.getElementById('btn-realign');
+      const detailEmptyBanner = document.getElementById('detail-empty-banner');
+      const headerViewportMeta = document.getElementById('header-viewport-meta');
+      const statusCursorTime = document.getElementById('status-cursor-time');
+      const statusLegendSlot = document.getElementById('status-legend-slot');
+      const axisFiles = ['master', 'detail'].map(side => document.getElementById(side + '-file-name'));
+      for (const label of axisFiles) {
+        label.style.width = LABEL_COL_W + 'px';
+        label.style.lineHeight = AXIS_H + 'px';
+      }
+      const adapterToast = document.getElementById('adapter-toast');
+
+      const masterDropOverlay = document.getElementById('master-drop-overlay');
+      const detailDropOverlay = document.getElementById('detail-drop-overlay');
+      const inputMasterJson = document.getElementById('input-master-json');
+      const inputDetailJson = document.getElementById('input-detail-json');
+
+      const bubblePopover = document.getElementById('bubble-popover');
+      const bubblePopTitle = document.getElementById('bubble-pop-title');
+      const bubblePopType = document.getElementById('bubble-pop-type');
+      const bubblePopDesc = document.getElementById('bubble-pop-desc');
+      const bubblePopMetrics = document.getElementById('bubble-pop-metrics');
+
+      const sourceCodeList = document.getElementById('source-code-list');
+      const sourceWarning = document.getElementById('source-warning');
+      const sourceName = document.getElementById('source-name');
+      const aiCardList = document.getElementById('ai-card-list');
+      const sourceFrame = document.getElementById('source-frame');
+      const detailInspectorContent = document.getElementById('detail-inspector-content');
+
+      const sharedTooltip = window.PtoSwimlaneTaskPattern.createTooltip({className: 'linkage-tooltip'});
+      document.body.appendChild(sharedTooltip);
+
+      let toastTimer = null;
+      function showToast(msg, isError = false) {
+        adapterToast.textContent = msg;
+        adapterToast.classList.toggle('is-error', isError);
+        adapterToast.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          adapterToast.hidden = true;
+        }, 4800);
+      }
+
+      // =========================================================================
+      // 6. Coordinate & Color Helpers
+      // =========================================================================
+      function timeToX(t, start, end, width) {
+        const plotW = Math.max(1, width - LABEL_COL_W - 12);
+        return LABEL_COL_W + ((t - start) / Math.max(0.0001, end - start)) * plotW;
+      }
+
+      function xToTime(x, start, end, width) {
+        const plotW = Math.max(1, width - LABEL_COL_W - 12);
+        return start + ((x - LABEL_COL_W) / plotW) * (end - start);
+      }
+
+      function cssVar(name, fallback) {
+        const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return val || fallback;
+      }
+
+      function getTaskBaseColor(task) {
+        if (state.colorMode === 'heat') {
+          return task.isSyncWait ? HEAT_COLORS.danger : HEAT_COLORS[task.severity] || HEAT_COLORS.normal;
+        }
+        if (state.colorMode === 'source') {
+          return colormap.colorForTask(task, 'subgraph');
+        }
+        if (task.laneKind === 'other' && task.cname && PERFETTO_CNAME_COLORS[task.cname]) {
+          return PERFETTO_CNAME_COLORS[task.cname];
+        }
+        return colormap.colorForTask(task, 'engine');
+      }
+
+      function getPipeColor(pipeId, ins) {
+        if (ins?.isSyncWait) return WAIT_COLOR;
+        if (ins?.cname && PERFETTO_CNAME_COLORS[ins.cname]) {
+          return PERFETTO_CNAME_COLORS[ins.cname];
+        }
+        const p = String(pipeId || '').toUpperCase();
+        if (p.includes('MTE2')) return '#4a9568';
+        if (p.includes('MTE1')) return '#6b8bd6';
+        if (p.includes('MTE3') || p.includes('FIX')) return '#45a2ad';
+        if (p.includes('CUBE')) return '#735bb4';
+        if (p.includes('VEC')) return '#4d70ba';
+        return '#8d6bc7';
+      }
+
+      function isTaskDimmed(task) {
+        if (state.selectedBubbleId) {
+          const b = dataset.bubbles.find((item) => item.id === state.selectedBubbleId);
+          if (!b) return false;
+          return ![b.prevTaskId, b.nextTaskId, b.upstreamTaskId].includes(task.id);
+        }
+        if (state.highlightSourceKey != null) {
+          return !!sourceKeyStats.get(state.highlightSourceKey)?.master && !matchesSource(task, state.highlightSourceKey);
+        }
+        if (state.hoveredMaster?.type === 'task' && state.hoveredMaster.item.sourceKey) {
+          return !matchesSource(task, state.hoveredMaster.item.sourceKey);
+        }
+        if (state.colorMode === 'heat') {
+          return task.severity === 'normal' && !task.isSyncWait;
+        }
+        return false;
+      }
+
+      function sourceTime(value) {
+        return Number(value.toPrecision(5)).toString();
+      }
+
+      function eventRange(item) {
+        // Preserve sub-nanosecond intervals in the inspector, even far from t = 0.
+        return Number(item.start.toFixed(9)) + ' – ' + Number((item.start + item.dur).toFixed(9)) + ' ' + dataset.timeUnit;
+      }
+
+      function tooltipRow(label, html, cls = '') {
+        return `<div class="pto-swimlane-task-tooltip__row">
+          <span class="pto-swimlane-task-tooltip__key">${label}</span>
+          <span class="pto-swimlane-task-tooltip__value ${cls}">${html}</span>
+        </div>`;
+      }
+
+      function taskTooltip(item, side, hit) {
+        // Use the hovered event's own primary position, independent of any
+        // selection in the inspector. The two charts have distinct populations.
+        const entry = sourceKeyStats.get(item.sourceKey);
+        const hasLine = Number.isInteger(entry?.line) && entry.line > 0;
+        const group = hasLine && entry[side];
+        const master = side === 'master';
+        const name = entry?.name || item.sourceKey;
+        const location = name
+          ? `<span class="tip-file"><bdi>${escapeHtml(name)}</bdi></span>` +
+            (hasLine ? `<span class="tip-line">第 ${entry.line} 行</span>` : '<span class="tip-line">无有效行号</span>')
+          : '未记录';
+        let peers = '';
+        if (group) {
+          const stats = peerStats(group);
+          const times = [['最短耗时', stats.min], ['耗时中位数', stats.median], ['最长耗时', stats.max]];
+          peers = `<div class="tip-peers">
+            ${tooltipRow(master ? '同源流水' : '同源指令', group.tasks.length.toLocaleString() + (master ? ' 个' : ' 条'))}
+            ${times.map(([label, value]) => tooltipRow(label, sourceTime(value) + ' ' + dataset.timeUnit)).join('')}
+          </div>`;
+        }
+        return `<div class="pto-swimlane-task-tooltip__title">${escapeHtml(item.label)}</div>
+          ${hit.count > 1 ? `<div>此处重叠 ${hit.index + 1}/${hit.count} · 再次点击切换</div>` : ''}
+          ${tooltipRow(master ? '泳道' : '通道', escapeHtml(master ? item.laneLabel || item.lane : item.pipe))}
+          ${tooltipRow('本次耗时', sourceTime(item.dur) + ' ' + dataset.timeUnit)}
+          ${item.isSyncWait ? tooltipRow('任务类型', '同步等待') : ''}
+          ${item.pcAddr ? tooltipRow('PC 地址', escapeHtml(item.pcAddr)) : ''}
+          ${tooltipRow('源码位置', location, 'tip-position')}
+          ${peers}`;
+      }
+
+      function peerStats(group) {
+        // Hover and the optimization pane share one calculation per location.
+        if (!group.summary) {
+          const durs = group.tasks.map(t => t.dur).sort((a, b) => a - b);
+          const mid = Math.floor(durs.length / 2);
+          const median = (durs[mid] + durs[Math.floor((durs.length - 1) / 2)]) / 2;
+          group.summary = {min: durs[0], median, max: durs.at(-1),
+            longest: group.tasks.find(t => t.dur === durs.at(-1))};
+        }
+        return group.summary;
+      }
+
+      function renderLegend() {
+        const items = [];
+        const swatch = (label, color, hint = '') =>
+          `<span class="legend-item" title="${hint}"><span class="legend-swatch" style="background:${color}"></span>${label}</span>`;
+        if (dataset.masterLanes.length) {
+          items.push('<span>流水图</span>');
+          if (state.colorMode === 'engine') {
+            const kinds = new Set(dataset.masterLanes.map(lane => lane.kind));
+            for (const [keys, label, hint] of [
+              [['AICCtrl', 'AICSched'], '控制 / 调度'],
+              [['AIC'], 'cubecore'],
+              [['AIV'], 'veccore'],
+              [['MTEIn', 'MTEOut'], 'MTE / FIXP', 'MTE1、MTE2、MTE3 和 FIXP 通道的流水任务。颜色只表示执行域。'],
+            ]) {
+              const key = keys.find(k => kinds.has(k));
+              if (key) items.push(swatch(label, colormap.colorForLaneKind(key), hint));
+            }
+            if (kinds.has('other')) items.push('<span class="legend-item">其他通道按记录着色</span>');
+          } else if (state.colorMode === 'source') {
+            items.push('<span class="legend-item">按源码归属着色</span>');
+          } else {
+            items.push(swatch('优先排查', HEAT_COLORS.danger), swatch('关注', HEAT_COLORS.warning),
+              swatch('其他任务', HEAT_COLORS.normal));
+          }
+          if (dataset.bubbles.some(b => b.prevTaskId !== b.nextTaskId)) {
+            items.push('<span class="legend-item" title="虚线框标出同一泳道内较长的任务间隙。橙色和红色表示不同的间隙时长占比，原因需结合指令核查。"><span class="legend-swatch legend-gap"></span>空泡候选</span>');
+          }
+        }
+        if (state.detailOpen && !detailStage.hidden) {
+          items.push(`<span class="${items.length ? 'legend-detail' : ''}">指令图</span>`);
+          const hasWait = getCurrentDetailInstructions().some(ins => ins.isSyncWait);
+          if (hasWait) {
+            items.push(swatch('WAIT 同步等待', WAIT_COLOR, '按指令名称识别同步等待。是否影响总耗时还需核查依赖与执行顺序。'));
+          }
+          items.push(`<span class="legend-item">${hasWait ? '其余' : ''}按记录或通道着色</span>`);
+        }
+        statusLegendSlot.innerHTML = items.join('');
+      }
+
+      function syncDetailCoreSelector() {
+        const cores = Object.keys(dataset.instructionData);
+        if (cores.length === 0) {
+          detailCoreSelect.innerHTML = '<option value="">无指令子核</option>';
+          detailCoreSelect.disabled = true;
+          return;
+        }
+        detailCoreSelect.disabled = false;
+        if (state.detailCore && !dataset.instructionData[state.detailCore] && !dataset.unaligned) {
+          cores.unshift(state.detailCore);
+        } else if (!dataset.instructionData[state.detailCore]) {
+          state.detailCore = cores[0];
+        }
+        detailCoreSelect.innerHTML = cores
+          .map((c) => {
+            const name = c === '__ALL__' ? '全部子核' : c;
+            const label = !dataset.instructionData[c] ? name + ' · 无指令记录' : dataset.detail ? name + ' · ' + dataset.detailCorePipes[c].length + ' 道 · ' +
+              dataset.instructionData[c].length.toLocaleString() + ' 条' : name;
+            const sel = c === state.detailCore ? 'selected' : '';
+            return `<option value="${escapeHtml(c)}" ${sel}>${escapeHtml(label)}</option>`;
+          })
+          .join('');
+      }
+
+      // =========================================================================
+      // 7. Canvas Rendering (Master + Detail + Lens Bridge)
+      // =========================================================================
+      function setupCanvas(canvas, stage) {
+        const rect = stage.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(100, Math.floor(rect.width));
+        const h = Math.max(100, Math.floor(rect.height));
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+        }
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { ctx, w, h };
+      }
+
+      function drawTimeAxis(ctx, w, h, start, end, isRelative, relOrigin) {
+        const borderCol = cssVar('--border-subtle', 'rgba(255,255,255,0.08)');
+        const mutedCol = cssVar('--foreground-muted', 'rgba(255,255,255,0.45)');
+        const monoFont = cssVar('--font-mono', 'monospace');
+
+        ctx.fillStyle = borderCol;
+        ctx.fillRect(0, AXIS_H - 1, w, 1);
+        ctx.fillRect(LABEL_COL_W, 0, 1, h);
+
+        const span = Math.max(0.0001, end - start);
+        const targetTicks = Math.max(1, Math.floor((w - LABEL_COL_W) / 92));
+        const rawStep = span / targetTicks;
+        const mag = 10 ** Math.floor(Math.log10(rawStep));
+        const norm = rawStep / mag;
+        const step = (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
+
+        const firstTick = Math.ceil(start / step) * step;
+        ctx.font = `500 11px ${monoFont}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+
+        for (let i = 0; i <= targetTicks * 3 + 2; i++) {
+          const t = firstTick + i * step;
+          if (t > end + 0.0001) break;
+          const x = timeToX(t, start, end, w);
+          if (x < LABEL_COL_W + 4 || x > w - 16) continue;
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, AXIS_H);
+          ctx.lineTo(x + 0.5, h);
+          ctx.stroke();
+
+          const displayVal = isRelative ? t - relOrigin : t;
+          const prefix = isRelative && displayVal >= 0 ? '+' : '';
+          ctx.fillStyle = mutedCol;
+          const digits = Math.max(0, Math.ceil(-Math.log10(step)));
+          ctx.fillText(`${prefix}${displayVal.toFixed(digits)} ${dataset.timeUnit}`, x + 4, AXIS_H / 2);
+        }
+      }
+
+      function drawCrosshair(ctx, w, h, start, end) {
+        if (state.cursorTime == null) return;
+        if (dataset.unaligned) {
+          const pane = state.cursorPane || (state.hoveredMaster ? 'master' : state.hoveredDetail ? 'detail' : null);
+          if (pane !== (ctx.canvas === masterCanvas ? 'master' : 'detail')) return;
+        }
+        if (state.cursorTime < start || state.cursorTime > end) return;
+        const x = timeToX(state.cursorTime, start, end, w);
+        ctx.save();
+        ctx.strokeStyle = cssVar('--primary', '#4369EF');
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, AXIS_H);
+        ctx.lineTo(x + 0.5, h);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawLaneLabel(ctx, label, centerY) {
+        const parts = String(label).split(/\s*(?:\/| · )\s*/);
+        const width = LABEL_COL_W - 18;
+        if (parts.length === 2) {
+          ctx.fillText(parts[0], 10, centerY - 7, width);
+          ctx.fillText(parts[1], 10, centerY + 7, width);
+        } else {
+          ctx.fillText(label, 10, centerY, width);
+        }
+      }
+
+      function drawScrollPosition(ctx, w, h, scroll, maxScroll) {
+        if (!maxScroll) return;
+        const track = h - AXIS_H;
+        const thumb = Math.max(14, track * track / (track + maxScroll));
+        ctx.save();
+        ctx.fillStyle = cssVar('--foreground-muted', 'rgba(255,255,255,0.45)');
+        ctx.fillRect(w - 5, AXIS_H + (track - thumb) * scroll / maxScroll, 3, thumb);
+        ctx.restore();
+      }
+
+      // Imported arrays are immutable in time. A prefix maximum keeps long,
+      // overlapping slices discoverable even when they start well off screen.
+      const timelineIndexes = new WeakMap();
+      function timelineIndex(items) {
+        let rows = timelineIndexes.get(items);
+        if (rows) return rows;
+        rows = new Map();
+        for (const item of items) {
+          const lane = item.lane ?? item.pipe;
+          if (!rows.has(lane)) rows.set(lane, { items: [] });
+          rows.get(lane).items.push(item);
+        }
+        for (const row of rows.values()) {
+          row.items.sort((a, b) => a.start - b.start);
+          row.ends = new Float64Array(row.items.length);
+          let end = -Infinity;
+          row.items.forEach((item, i) => {
+            end = Math.max(end, item.start + item.dur);
+            row.ends[i] = end;
+          });
+        }
+        timelineIndexes.set(items, rows);
+        return rows;
+      }
+
+      function visitInterval(row, start, end, visit) {
+        if (!row) return;
+        let lo = 0, hi = row.items.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (row.ends[mid] < start) lo = mid + 1;
+          else hi = mid;
+        }
+        for (let i = lo; i < row.items.length && row.items[i].start <= end; i++) {
+          const item = row.items[i];
+          if (item.start + item.dur >= start) visit(item);
+        }
+      }
+
+      function visitVisible(items, positions, rowHeight, height, start, end, selectedId, draw) {
+        const rows = timelineIndex(items);
+        let selected = null;
+        for (const [lane, y] of positions) {
+          if (y + rowHeight < AXIS_H || y > height) continue;
+          visitInterval(rows.get(lane), start, end, (item) => {
+            if (item.id === selectedId) selected = item;
+            else draw(item);
+          });
+        }
+        if (selected) draw(selected);
+      }
+
+      // Expand only the painted footprint. Exact intervals win over pixel
+      // tolerance, then the closest event wins in otherwise empty space.
+      function hitIntervals(items, lane, mx, w, start, end) {
+        const t = xToTime(mx, start, end, w);
+        const pixel = (end - start) / Math.max(1, w - LABEL_COL_W - 12);
+        const hits = [];
+        let distance = Infinity;
+        visitInterval(timelineIndex(items).get(lane), t - 6 * pixel, t + 6 * pixel, (item) => {
+          if (item.start > end || item.start + item.dur < start) return;
+          const d = Math.max(0, item.start - t, t - item.start - item.dur);
+          if (d <= (item.isMarker ? 6 : 1) * pixel && d <= distance) {
+            if (d < distance) hits.length = 0;
+            hits.push(item);
+            distance = d;
+          }
+        });
+        return hits.reverse();
+      }
+
+      // Avoid thousands of clipped, rounded paths for subpixel events.
+      // Keep exact times in the model and switch back to the shared bar on zoom.
+      function drawSlice(ctx, task, x, y, width, height, baseColor, selected, related, emphasized, fontFamily) {
+        if (task.isMarker) {
+          const cx = Math.max(LABEL_COL_W + 4, x);
+          const cy = y + height / 2;
+          ctx.fillStyle = baseColor;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 6);
+          ctx.lineTo(cx + 6, cy);
+          ctx.lineTo(cx, cy + 6);
+          ctx.lineTo(cx - 6, cy);
+          ctx.closePath();
+          ctx.fill();
+          if (selected) {
+            ctx.strokeStyle = cssVar('--foreground', '#ffffff');
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+          return;
+        }
+        if (width < 6 && !selected) {
+          ctx.fillStyle = baseColor;
+          ctx.fillRect(x, y, Math.max(1, width), height);
+          return;
+        }
+        window.PtoSwimlaneTaskPattern.drawTaskBar(ctx, {
+          task, x, y, width: Math.max(selected ? 3 : 1, width), height, baseColor, fontFamily,
+          isSelected: selected, isRelated: related, isEmphasized: emphasized,
+        });
+      }
+
+      const flowIndexes = new WeakMap();
+      const noConnections = {direct: [], before: [], after: [], links: [], tasks: new Set()};
+      function selectedConnections() {
+        if (!state.selectedTaskId || !dataset.flows.length) return noConnections;
+        if (!flowIndexes.has(dataset.flows)) {
+          const rows = timelineIndex(dataset.masterTasks);
+          flowIndexes.set(dataset.flows, buildFlowNeighborhood(dataset.flows, (lane, time) => {
+            const owners = [];
+            visitInterval(rows.get(lane), time, time, task => owners.push(task.id));
+            return owners;
+          }));
+        }
+        return flowIndexes.get(dataset.flows)(state.selectedTaskId, state.connectionDepth);
+      }
+
+      // Reuse the visible endpoint pairs while the cursor moves. A single
+      // connected component can contain tens of thousands of recorded links.
+      const projectedFlows = new WeakMap();
+      function visibleArrows(links, w, h, positions) {
+        const key = [w, h, state.masterStart, state.masterEnd, state.masterScrollY].join('/');
+        const cached = projectedFlows.get(links);
+        if (cached?.key === key) return cached.arrows;
+        const arrows = [];
+        const cells = new Set();
+        for (const f of links) {
+          if (!positions.has(f.fromLane) || !positions.has(f.toLane)) continue;
+          const sy = positions.get(f.fromLane) + ROW_H / 2;
+          const ty = positions.get(f.toLane) + ROW_H / 2;
+          if (Math.max(sy, ty) < AXIS_H || Math.min(sy, ty) > h + ROW_H) continue;
+          const sx = timeToX(f.fromStart, state.masterStart, state.masterEnd, w);
+          const tx = timeToX(f.toStart, state.masterStart, state.masterEnd, w);
+          if (Math.max(sx, tx) < LABEL_COL_W - 32 || Math.min(sx, tx) > w + 32) continue;
+          if (links.length > 24) {
+            const cell = [sy, ty, f.args?.kind, Math.floor(sx / 28), Math.floor(tx / 28)].join('/');
+            if (cells.has(cell)) continue;
+            cells.add(cell);
+          }
+          arrows.push({sx, sy, tx, ty});
+        }
+        projectedFlows.set(links, {key, arrows});
+        return arrows;
+      }
+
+      function drawSelectedFlows(ctx, w, h, positions) {
+        if (sourceLookup) return;
+        const {links} = selectedConnections();
+        if (!links.length) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(LABEL_COL_W, AXIS_H, w - LABEL_COL_W, h - AXIS_H);
+        ctx.clip();
+        ctx.strokeStyle = ctx.fillStyle = cssVar('--foreground', '#e5e5e5');
+        ctx.lineWidth = 1.4;
+        if (links.length > 24) ctx.globalAlpha = 0.72;
+        for (const {sx, sy, tx, ty} of visibleArrows(links, w, h, positions)) {
+          const lift = sy === ty ? 18 : 0;
+          const bend = Math.max(9, Math.min(32, Math.abs(tx - sx) / 2));
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          const vertical = !lift && Math.abs(tx - sx) < 24;
+          if (vertical) ctx.lineTo(tx, ty);
+          else ctx.bezierCurveTo(sx + bend, sy - lift, tx - bend, ty - lift, tx, ty);
+          ctx.stroke();
+          const angle = vertical ? Math.atan2(ty - sy, tx - sx) : Math.atan2(lift, bend);
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          for (const a of [angle - 0.5, angle + 0.5]) ctx.lineTo(tx - 7 * Math.cos(a), ty - 7 * Math.sin(a));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function renderMaster() {
+        viewport.update('master');
+        const { ctx, w, h } = setupCanvas(masterCanvas, masterStage);
+        ctx.clearRect(0, 0, w, h);
+
+        const fgCol = cssVar('--foreground', '#e5e5e5');
+        const mutedCol = cssVar('--foreground-muted', 'rgba(255,255,255,0.45)');
+        const borderCol = cssVar('--border-subtle', 'rgba(255,255,255,0.08)');
+        const primaryCol = cssVar('--primary', '#4369EF');
+        const sansFont = cssVar('--font-sans', 'sans-serif');
+        const monoFont = cssVar('--font-mono', 'monospace');
+
+        const {scroll, maxScroll} = viewport.layoutRows('master', dataset.masterLanes.length, AXIS_H, revealRow.master);
+        state.masterScrollY = scroll;
+        revealRow.master = -1;
+        viewport.updateCursor('master');
+
+        drawTimeAxis(ctx, w, h, state.masterStart, state.masterEnd, false, 0);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, AXIS_H, w, Math.max(0, h - AXIS_H));
+        ctx.clip();
+
+        const laneYMap = new Map();
+        dataset.masterLanes.forEach((lane, idx) => {
+          const y = AXIS_H + idx * ROW_H - state.masterScrollY;
+          laneYMap.set(lane.id, y);
+          if (y + ROW_H < AXIS_H || y > h) return;
+
+          const isFocusedCore = state.detailOpen && !dataset.unaligned && (lane.id === state.detailCore || lane.coreGroup === state.detailCore);
+          if (isFocusedCore) {
+            ctx.fillStyle = 'rgba(67, 105, 239, 0.08)';
+            ctx.fillRect(0, y, w, ROW_H);
+          }
+          ctx.fillStyle = borderCol;
+          ctx.fillRect(0, y + ROW_H - 1, w, 1);
+
+          ctx.font = `600 12px ${monoFont}`;
+          ctx.fillStyle = isFocusedCore ? fgCol : mutedCol;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          drawLaneLabel(ctx, lane.label, y + ROW_H / 2);
+        });
+
+        // Bubbles
+        dataset.bubbles.forEach((b) => {
+          // A recorded wait already has a solid task bar. Only gaps get outlines.
+          if (b.prevTaskId === b.nextTaskId) return;
+          const y = laneYMap.get(b.lane);
+          if (y == null || y + ROW_H < AXIS_H || y > h) return;
+          const x1 = timeToX(b.start, state.masterStart, state.masterEnd, w);
+          const x2 = timeToX(b.end, state.masterStart, state.masterEnd, w);
+          if (x2 < LABEL_COL_W || x1 > w) return;
+          const bx = Math.max(LABEL_COL_W + 1, x1);
+          const bw = Math.max(8, Math.min(w - 4, x2) - bx);
+          const by = y + 6;
+          const bh = ROW_H - 12;
+
+          const isSelected = state.selectedBubbleId === b.id;
+          const isHovered = state.hoveredMaster?.type === 'bubble' && state.hoveredMaster.item.id === b.id;
+          const accent = b.severity === 'danger' ? '255, 75, 123' : '255, 170, 59';
+
+          ctx.save();
+          ctx.fillStyle = `rgba(${accent}, ${isSelected || isHovered ? 0.24 : 0.12})`;
+          ctx.strokeStyle = `rgba(${accent}, ${isSelected || isHovered ? 0.9 : 0.45})`;
+          ctx.lineWidth = isSelected ? 1.5 : 1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          if (bw >= 44) {
+            ctx.setLineDash([]);
+            ctx.font = `600 11px ${monoFont}`;
+            ctx.fillStyle = b.severity === 'danger' ? '#ff7b9c' : '#ffbf66';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`间隙 ${b.dur.toFixed(1)}${dataset.timeUnit}`, bx + bw / 2, by + bh / 2);
+          }
+          ctx.restore();
+        });
+
+        // Tasks
+        const sourceKey = visibleSourceKey() || state.hoveredMaster?.item?.sourceKey;
+        const connected = sourceLookup ? null : selectedConnections().tasks;
+        visitVisible(dataset.masterTasks, laneYMap, ROW_H, h, state.masterStart, state.masterEnd, state.selectedTaskId, (task) => {
+          const y = laneYMap.get(task.lane);
+          const x1 = timeToX(task.start, state.masterStart, state.masterEnd, w);
+          const x2 = timeToX(task.start + task.dur, state.masterStart, state.masterEnd, w);
+          if (x2 < LABEL_COL_W || x1 > w) return;
+
+          const bx = Math.max(LABEL_COL_W + 1, x1);
+          const bw = Math.min(w - 4, x2) - bx;
+          const by = y + 5;
+          const bh = ROW_H - 10;
+
+          const dimmed = sourceLookup ? !matchesSource(task, sourceKey) :
+            state.selectedTaskId ? !connected.has(task.id) && !matchesSource(task, sourceKey) : isTaskDimmed(task);
+          const isSelected = state.selectedTaskId === task.id;
+          const isRelated = !dimmed && sourceKey && matchesSource(task, sourceKey);
+          ctx.globalAlpha = dimmed && !isSelected ? 0.26 : 1;
+          drawSlice(ctx, task, bx, by, bw, bh, getTaskBaseColor(task), isSelected, isRelated, isRelated, sansFont);
+        });
+        ctx.globalAlpha = 1;
+        drawSelectedFlows(ctx, w, h, laneYMap);
+
+        // Dependency arrow for selected bubble
+        if (state.selectedBubbleId) {
+          const b = dataset.bubbles.find((item) => item.id === state.selectedBubbleId);
+          if (b && b.upstreamTaskId) {
+            const up = dataset.masterTasks.find((t) => t.id === b.upstreamTaskId);
+            const dn = dataset.masterTasks.find((t) => t.id === b.nextTaskId);
+            if (up && dn && laneYMap.has(up.lane) && laneYMap.has(dn.lane)) {
+              const sx = timeToX(b.flow?.fromStart ?? (up.start + up.dur), state.masterStart, state.masterEnd, w);
+              const sy = laneYMap.get(up.lane) + ROW_H / 2;
+              const tx = timeToX(b.flow?.toStart ?? dn.start, state.masterStart, state.masterEnd, w);
+              const ty = laneYMap.get(dn.lane) + ROW_H / 2;
+
+              ctx.save();
+              ctx.strokeStyle = '#ffaa3b';
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.moveTo(sx, sy);
+              ctx.bezierCurveTo(sx + 24, sy, tx - 24, ty, tx, ty);
+              ctx.stroke();
+              ctx.fillStyle = '#ffaa3b';
+              ctx.beginPath();
+              ctx.moveTo(tx, ty);
+              ctx.lineTo(tx - 7, ty - 4);
+              ctx.lineTo(tx - 7, ty + 4);
+              ctx.closePath();
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+
+        // Mark the selected instruction's time without claiming a matching pipeline slice.
+        if (state.detailOpen && dataset.separateTraces && state.syncMode !== 'free' && state.selectedInstrId && !detailStage.hidden) {
+          const ins = selectedInstruction;
+          const y = laneYMap.get(ins?.lane);
+          if (y != null) {
+            const x = timeToX(ins.start, state.masterStart, state.masterEnd, w);
+            const end = timeToX(ins.start + ins.dur, state.masterStart, state.masterEnd, w);
+            if (end >= LABEL_COL_W && x <= w) {
+              ctx.strokeStyle = fgCol;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(Math.max(x, LABEL_COL_W), y + 3, Math.max(2, end - Math.max(x, LABEL_COL_W)), ROW_H - 6);
+            }
+          }
+        }
+
+        // Focus Lens
+        if (state.detailOpen && !detailStage.hidden && !dataset.unaligned) {
+          const lx1 = Math.max(LABEL_COL_W, timeToX(state.detailStart, state.masterStart, state.masterEnd, w));
+          const lx2 = Math.min(w - 2, timeToX(state.detailEnd, state.masterStart, state.masterEnd, w));
+          if (lx2 > lx1) {
+            ctx.save();
+            ctx.fillStyle = state.syncMode === 'free' ? 'rgba(148, 163, 184, 0.08)' : 'rgba(67, 105, 239, 0.14)';
+            ctx.fillRect(lx1, AXIS_H, lx2 - lx1, h - AXIS_H);
+            ctx.strokeStyle = state.syncMode === 'free' ? 'rgba(148, 163, 184, 0.45)' : primaryCol;
+            ctx.lineWidth = 1.5;
+            if (state.syncMode === 'free') ctx.setLineDash([4, 3]);
+            ctx.strokeRect(lx1 + 0.5, AXIS_H + 0.5, Math.max(2, lx2 - lx1 - 1), h - AXIS_H - 1);
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+        drawCrosshair(ctx, w, h, state.masterStart, state.masterEnd);
+        drawScrollPosition(ctx, w, h, state.masterScrollY, maxScroll);
+        const precision = Math.max(1, Math.min(9, 2 - Math.floor(Math.log10(state.masterEnd - state.masterStart))));
+        headerViewportMeta.textContent = `${state.masterStart.toFixed(precision)} – ${state.masterEnd.toFixed(precision)} ${dataset.timeUnit}`;
+      }
+
+      function getCurrentDetailInstructions() {
+        return dataset.instructionData[state.detailCore] || [];
+      }
+
+      function renderDetail() {
+        if (!state.detailOpen || !dataset.detail || detailStage.hidden) return;
+        viewport.update('detail');
+        const { ctx, w, h } = setupCanvas(detailCanvas, detailStage);
+        ctx.clearRect(0, 0, w, h);
+
+        const mutedCol = cssVar('--foreground-muted', 'rgba(255,255,255,0.45)');
+        const borderCol = cssVar('--border-subtle', 'rgba(255,255,255,0.08)');
+        const sansFont = cssVar('--font-sans', 'sans-serif');
+        const monoFont = cssVar('--font-mono', 'monospace');
+
+        const pipes = dataset.detailCorePipes[state.detailCore] || [];
+        const {scroll, maxScroll} = viewport.layoutRows('detail', pipes.length, AXIS_H, revealRow.detail);
+        state.detailScrollY = scroll;
+        revealRow.detail = -1;
+        viewport.updateCursor('detail');
+
+        const relOrigin = state.detailStart;
+        drawTimeAxis(ctx, w, h, state.detailStart, state.detailEnd, state.timeBase === 'relative', relOrigin);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, AXIS_H, w, Math.max(0, h - AXIS_H));
+        ctx.clip();
+
+        const pipeYMap = new Map();
+        pipes.forEach((pipe, idx) => {
+          const y = AXIS_H + idx * DETAIL_ROW_H - state.detailScrollY;
+          pipeYMap.set(pipe.id, y);
+          if (y + DETAIL_ROW_H < AXIS_H || y > h) return;
+
+          const focused = state.selectedTaskId && instructionMatch?.lane === pipe.id;
+          if (focused) {
+            // Mark the lane and the selected slice's exact interval, leaving
+            // the instruction selection to an explicit click.
+            ctx.fillStyle = 'rgba(67, 105, 239, 0.12)';
+            ctx.fillRect(0, y, LABEL_COL_W, DETAIL_ROW_H);
+            const {start, dur} = instructionMatch;
+            const left = Math.max(LABEL_COL_W, timeToX(start, state.detailStart, state.detailEnd, w));
+            const right = Math.min(w, timeToX(start + dur, state.detailStart, state.detailEnd, w));
+            if (right > left) ctx.fillRect(left, y, right - left, DETAIL_ROW_H);
+          }
+          ctx.fillStyle = borderCol;
+          ctx.fillRect(0, y + DETAIL_ROW_H - 1, w, 1);
+
+          ctx.font = `600 12px ${monoFont}`;
+          ctx.fillStyle = focused ? cssVar('--foreground', '#e5e5e5') : mutedCol;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          drawLaneLabel(ctx, pipe.label, y + DETAIL_ROW_H / 2);
+        });
+
+        const instrList = getCurrentDetailInstructions();
+        const activeBubble = state.selectedBubbleId;
+
+        if (activeBubble && !dataset.unaligned) {
+          const b = dataset.bubbles.find((item) => item.id === activeBubble && (item.lane === state.detailCore || item.coreGroup === state.detailCore));
+          if (b) {
+            const bx1 = Math.max(LABEL_COL_W, timeToX(b.start, state.detailStart, state.detailEnd, w));
+            const bx2 = Math.min(w - 2, timeToX(b.end, state.detailStart, state.detailEnd, w));
+            if (bx2 > bx1) {
+              ctx.fillStyle = b.severity === 'danger' ? 'rgba(255, 75, 123, 0.09)' : 'rgba(255, 170, 59, 0.09)';
+              ctx.fillRect(bx1, AXIS_H, bx2 - bx1, h - AXIS_H);
+            }
+          }
+        }
+
+        const key = visibleSourceKey();
+        const matchDetail = key && sourceKeyStats.get(key)?.detail?.tasks.length;
+        visitVisible(instrList, pipeYMap, DETAIL_ROW_H, h, state.detailStart, state.detailEnd, state.selectedInstrId, (ins) => {
+          const y = pipeYMap.get(ins.lane ?? ins.pipe);
+          const x1 = timeToX(ins.start, state.detailStart, state.detailEnd, w);
+          const x2 = timeToX(ins.start + ins.dur, state.detailStart, state.detailEnd, w);
+          if (x2 < LABEL_COL_W - 6 || x1 > w + 6) return;
+
+          const by = y + 5;
+          const bh = DETAIL_ROW_H - 10;
+          const isSelected = state.selectedInstrId === ins.id;
+          const related = matchDetail && matchesSource(ins, key);
+          const dimmed = matchDetail && !related;
+          ctx.globalAlpha = dimmed && !isSelected ? 0.26 : 1;
+
+          const bx = Math.max(LABEL_COL_W + 1, x1);
+          const bw = Math.min(w - 4, x2) - bx;
+          const baseColor = getPipeColor(ins.pipe, ins);
+          drawSlice(ctx, ins, bx, by, bw, bh, baseColor, isSelected, related,
+            related, sansFont);
+        });
+
+        ctx.restore();
+        drawCrosshair(ctx, w, h, state.detailStart, state.detailEnd);
+        drawScrollPosition(ctx, w, h, state.detailScrollY, maxScroll);
+      }
+
+      function renderLensBridge() {
+        if (!state.detailOpen) return;
+        const rect = masterStage.getBoundingClientRect();
+        const w = Math.max(100, rect.width);
+        const lx1 = Math.max(LABEL_COL_W, timeToX(state.detailStart, state.masterStart, state.masterEnd, w));
+        const lx2 = Math.min(w - 2, timeToX(state.detailEnd, state.masterStart, state.masterEnd, w));
+        const dx1 = LABEL_COL_W;
+        const dx2 = w - 12;
+
+        lensBridgeSvg.setAttribute('viewBox', `0 0 ${w} 22`);
+        const isFree = state.syncMode === 'free';
+        const fillOpacity = isFree ? '0.04' : '0.16';
+        const strokeCol = isFree ? 'rgba(148,163,184,0.35)' : cssVar('--primary', '#4369EF');
+        const dash = isFree ? 'stroke-dasharray="4 3"' : '';
+
+        lensBridgeSvg.innerHTML = dataset.unaligned || detailStage.hidden || lx2 <= lx1 ? '' : `
+          <polygon points="${lx1},0 ${lx2},0 ${dx2},22 ${dx1},22" fill="${strokeCol}" fill-opacity="${fillOpacity}"></polygon>
+          <line x1="${lx1}" y1="0" x2="${dx1}" y2="22" stroke="${strokeCol}" stroke-width="1.2" ${dash}></line>
+          <line x1="${lx2}" y1="0" x2="${dx2}" y2="22" stroke="${strokeCol}" stroke-width="1.2" ${dash}></line>
+        `;
+
+        const span = (state.detailEnd - state.detailStart).toFixed(2);
+        linkageFocusMeta.textContent = `${state.detailStart.toFixed(1)}–${state.detailEnd.toFixed(1)} ${dataset.timeUnit} (${span} ${dataset.timeUnit})`;
+        const clockLabel = state.timeBase === 'relative' ? '从窗口起点计时' : '从记录起点计时';
+        btnTimebaseToggle.textContent = clockLabel;
+        btnTimebaseToggle.classList.toggle('is-relative', state.timeBase === 'relative');
+        btnTimebaseToggle.classList.toggle('is-absolute', state.timeBase === 'absolute' && !dataset.separateTraces);
+        btnRealign.hidden = state.syncMode !== 'free' || dataset.unaligned;
+        if (dataset.unaligned) btnTimebaseToggle.textContent = dataset.master.empty ? clockLabel : '独立时间轴 · ' + clockLabel;
+        else if (dataset.separateTraces) btnTimebaseToggle.textContent = (state.timeBase === 'relative' ? '窗口刻度' : '共同原点') + ' · 未校时';
+        btnTimebaseToggle.title = '仅切换刻度。' + clockLabel + '。同一时间窗不代表逐条对应或因果关系。';
+      }
+
+      // =========================================================================
+      // 8. Run overview, event details, source navigation and scoped findings
+      // =========================================================================
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function sourceLenses(entry) {
+        if (!entry) return '';
+        const sides = ['master', 'detail'];
+        const buttons = sides.map(side => {
+          const group = entry[side];
+          if (!group) return '';
+          const label = side === 'master' ? '流水' : '指令';
+          const cls = group.maxSeverity === 'danger' ? 'is-danger' : group.maxSeverity === 'warning' ? 'is-warn' : '';
+          const title = '定位' + label + '图中引用此行的全部事件。耗时为事件时长之和，可能重叠，同一事件可关联多行。';
+          return `<button class="codelens-btn ${cls}" type="button" data-codelens-key="${escapeHtml(entry.key)}" data-side="${side}" title="${title}">${label} ${group.tasks.length} · ${sourceTime(group.totalDur)} ${dataset.timeUnit}</button>`;
+        }).join('');
+        return `<div class="source-lenses">${buttons}</div>`;
+      }
+
+      function sourceRow(line, highlightedHtml, entry) {
+        return `<div class="source-row ${entry?.master && entry.master.maxSeverity !== 'normal' ? 'is-hotspot' : ''}" data-line="${line}">
+          <span class="source-row__num">${line}</span><span class="source-row__code">${highlightedHtml}</span>
+          ${sourceLenses(entry)}</div>`;
+      }
+
+      function sourceAvailability(entry) {
+        if (!entry) return '';
+        if (!Number.isInteger(entry.line) || entry.line < 1) return '没有有效行号，保留原始位置';
+        const doc = sourceDocuments.get(entry.name);
+        if (!doc) return '未载入文件，保留记录中的位置和片段';
+        if (doc.ambiguous) return '多个路径同名，无法确定对应文件';
+        if (doc.verified === false) return '文件校验不匹配，已停用正文定位';
+        if (!doc.lines.has(entry.line)) return '文件共 ' + doc.lines.size + ' 行，保留越界的原始位置';
+        return '';
+      }
+
+      function sourceIndexHtml() {
+        // Files without a mapped line still need an entry when a local
+        // directory contains more than one file of the same type.
+        const unlinked = [...sourceDocuments].filter(([, doc]) => doc.lines.size && !doc.entries.size)
+          .map(([name]) => `<div class="source-index-item"><span class="source-index-item__loc">
+            <button type="button" class="btn btn-sm btn-ghost" data-open-file="${escapeHtml(name)}"><bdi>${escapeHtml(name)}</bdi></button>
+          </span><span>无关联行</span></div>`).join('');
+        if (!sourceKeyStats.size && !unlinked) return '<div class="source-empty-note">没有可用的源码位置。选中事件后，可在溯源查看原始字段。</div>';
+        const entries = [...sourceKeyStats.values()].sort((a, b) =>
+          (b.master?.totalDur || 0) - (a.master?.totalDur || 0) || (b.detail?.totalDur || 0) - (a.detail?.totalDur || 0));
+        return entries.map(entry => {
+          const reason = sourceAvailability(entry);
+          const label = '<bdi>' + escapeHtml(entry.label) + '</bdi>';
+          return `<div class="source-index-item" data-position="${escapeHtml(entry.key)}">
+            <span class="source-index-item__loc" title="${escapeHtml(entry.key)}">${reason ? label :
+              `<button type="button" class="btn btn-sm btn-ghost" data-open-source="${escapeHtml(entry.key)}" title="查看文件正文">${label}</button>`}</span>
+            ${entry.snippet ? `<code>${SourceSyntax.highlight(entry.name, [entry.snippet])[0]}</code>` : ''}
+            ${sourceLenses(entry)}</div>`;
+        }).join('') + unlinked;
+      }
+
+      function renderSourcePanel() {
+        if (state.inspectorTab !== 'source') return;
+        const entry = sourceKeyStats.get(visibleSourceKey());
+        const origin = sourceKeyStats.get(state.highlightSourceKey);
+        const fileTabs = document.getElementById('file-tabs');
+        fileTabs.hidden = false;
+        let line = entry?.line;
+        const reason = sourceAvailability(origin);
+        const first = [...sourceDocuments.keys()].find(name => /\.py$/i.test(name) && sourceDocuments.get(name).lines.size);
+        const view = sourceView ?? (origin ? (reason ? '' : origin.name) : first || '');
+        for (const button of fileTabs.querySelectorAll('button')) {
+          const role = button.dataset.role;
+          const active = role === (view ? fileRole(view) : '');
+          button.classList.toggle('is-selected', active);
+          button.setAttribute('aria-pressed', String(active));
+          button.disabled = !!role && ![...sourceDocuments].some(([name, doc]) => fileRole(name) === role && doc.lines.size);
+        }
+        sourceName.hidden = !view;
+        if (sourceName.textContent !== view) sourceName.textContent = view;
+        const warning = sourceView === null && reason ? origin.label + ' · ' + reason : sourceIssues;
+        sourceWarning.hidden = !warning;
+        if (sourceWarning.textContent !== warning) sourceWarning.textContent = warning;
+        sourceCodeList.classList.toggle('is-file', !!view);
+        const doc = sourceDocuments.get(view);
+        if (doc) {
+          line = entry?.name === view ? entry.line : null;
+          const status = doc.verified === true ? '校验一致' : '按文件名匹配，未校验版本';
+          sourceName.title = view + ' · ' + doc.lines.size + ' 行 · ' + status;
+          if (renderedSourceView !== view) {
+            doc.highlighted ??= SourceSyntax.highlight(view, [...doc.lines.values()]);
+            sourceCodeList.innerHTML = doc.highlighted
+              .map((html, i) => sourceRow(i + 1, html, doc.entries.get(i + 1))).join('');
+          }
+        } else {
+          sourceName.removeAttribute('title');
+          if (renderedSourceView !== view) sourceCodeList.innerHTML = sourceIndexHtml();
+        }
+        const active = view ? (line != null && sourceCodeList.querySelector('[data-line="' + Number(line) + '"]')) :
+          [...sourceCodeList.children].find(row => row.dataset.position && row.dataset.position === entry?.key);
+        const old = sourceCodeList.querySelector('.is-active');
+        if (old && old !== active) old.classList.remove('is-active');
+        if (active) active.classList.add('is-active');
+        if (!sourceLookup && ((active || null) !== old || renderedSourceView !== view)) {
+          sourceCodeList.scrollLeft = 0;
+          const target = active;
+          // Scroll only the inspector. Jumping to source must preserve both timeline viewports.
+          if (target) sourceCodeList.scrollTop += target.getBoundingClientRect().top -
+            sourceCodeList.getBoundingClientRect().top - sourceCodeList.clientHeight / 3;
+          else sourceCodeList.scrollTop = 0;
+        }
+        renderedSourceView = view;
+      }
+
+      function fields(rows) {
+        return rows.filter(([, value]) => value != null && value !== '').map(([label, value]) =>
+          `<div class="sl-kv"><span class="sl-kv-key">${escapeHtml(label)}</span><span class="sl-kv-val">${escapeHtml(value)}</span></div>`).join('');
+      }
+
+      function duration(value) {
+        return (value >= 1 ? Number(value.toFixed(3)) : sourceTime(value)) + ' ' + dataset.timeUnit;
+      }
+
+      function relatedBubbles(item) {
+        if (state.selectedBubbleId) return [item];
+        if (!state.selectedTaskId) return [];
+        return dataset.bubbles.filter(b => [b.prevTaskId, b.nextTaskId, b.upstreamTaskId].includes(item.id));
+      }
+
+      function comparisonHtml(item) {
+        if (state.selectedBubbleId) return '';
+        const key = matchesSource(item, state.highlightSourceKey) ? state.highlightSourceKey : item.sourceKey;
+        const entry = sourceKeyStats.get(key);
+        const group = state.selectedInstrId ? entry?.detail : entry?.master;
+        if (!group) return '<p class="sl-insp-hint">没有可用于同源对照的位置。</p>';
+        const stats = peerStats(group);
+        const kind = state.selectedInstrId ? '指令' : '流水切片';
+        // Cross-view navigation uses the shared code location, never the file-local event id.
+        const pipeline = entry.master && (!state.selectedInstrId || !dataset.unaligned) ? peerStats(entry.master) : null;
+        return `<section class="sl-report-card">
+          <h3 class="sl-report-card__title">同源耗时对照</h3>
+          <button type="button" class="btn btn-sm" data-stack-key="${escapeHtml(key)}" title="${escapeHtml(entry.label)}">查看${escapeHtml(fileRole(entry.name))}第 ${escapeHtml(entry.line)} 行</button>
+          <p class="sl-insp-hint">共 ${group.tasks.length.toLocaleString()} 条${kind}引用此行，可能分布在不同子核或通道。</p>
+          ${metricGrid([['当前', duration(item.dur)], ['最短', duration(stats.min)], ['中位数', duration(stats.median)], ['最长', duration(stats.max)]])}
+          ${group.tasks.length > 1 && item.dur === stats.max ? '<p class="sl-insp-hint">当前耗时为这组记录中的最大值。</p>' : ''}
+          ${pipeline && state.selectedInstrId ? '<div class="sl-insp-hint">流水图中也有切片引用此行，最长耗时 ' + duration(pipeline.max) + '。同源仅表示引用相同位置。</div>' : ''}
+          ${pipeline ? '<button type="button" class="btn btn-sm" data-focus-task="' + escapeHtml(pipeline.longest.id) + '" data-ref-key="' + escapeHtml(key) + '">定位同源最长切片</button>' : ''}
+        </section>`;
+      }
+
+      function renderAiCards(item) {
+        const note = document.getElementById('attribution-note');
+        note.hidden = !!item;
+        note.textContent = item ? '' :
+          '全局规则线索 · 优先列出耗时较长的等待和间隙。没有命中时，列出耗时最长的流水切片。';
+        let clues = dataset.aiAttributions;
+        if (item) {
+          // Include adjacent gaps outside the five global cards, but never join the
+          // two traces by event id. Their EV_* identifiers are local to each file.
+          clues = relatedBubbles(item).map(b => ({
+            bubbleId: b.id, severity: b.severity, severityLabel: b.category,
+            title: duration(b.dur), desc: b.summary,
+            evidence: (b.laneLabel || b.lane) + ' · ' + eventRange(b),
+          })).concat(dataset.aiAttributions.filter(a => state.selectedTaskId && a.taskId === item.id));
+        }
+        const cards = clues.map(c => `
+          <article class="sl-suggestion-card">
+            <div class="sl-suggestion-card__title">${escapeHtml(c.title)} · ${escapeHtml(c.severityLabel)}</div>
+            <div class="sl-insp-hint">${escapeHtml(c.desc)}</div>
+            <div class="sl-insp-hint">${escapeHtml(c.evidence)}</div>
+            <div class="sl-action-row">
+              <button class="btn btn-sm" type="button" ${c.id ? 'data-ai-trigger="' + escapeHtml(c.id) + '"' :
+                'data-focus-bubble="' + escapeHtml(c.bubbleId) + '"'}>${c.bubbleId ? '定位区间' : '定位切片'}</button>
+            </div>
+          </article>`).join('');
+        const empty = state.selectedInstrId ? (item.isSyncWait
+          ? '这条指令记录了等待。可对照同一子核的前后指令，核查释放信号。仅凭等待时长无法确定阻塞来源。'
+          : '流水图的等待和间隙无法直接归到这条指令。') :
+          item ? '当前切片未关联到已筛选的等待、间隙或长耗时线索。' : '没有可分析的流水切片。';
+        aiCardList.innerHTML = (item ? comparisonHtml(item) : '') +
+          card('规则线索' + (clues.length ? ' (' + clues.length + ')' : ''), cards || '<div class="sl-empty-state">' + empty + '</div>');
+      }
+
+      function renderCallstackHtml(item) {
+        const frames = item.callstack;
+        if (!frames?.length) return '';
+        const title = Array.isArray(item.rawArgs?.code) ? '源码位置' : '调用栈';
+        const items = frames.map((frame, idx) => {
+          const key = frame.sourceKey;
+          const entry = sourceKeyStats.get(key);
+          const language = escapeHtml(frame.role || fileRole(frame.shortFile));
+          const sites = Object.entries(item.rawArgs?.source_locations || {})
+            .filter(([, site]) => site.code_index === idx)
+            .map(([id, site]) => {
+              const count = item.rawArgs.operations?.filter(op => String(op.site_id) === id).length || 0;
+              return [site.operation, 'site_id ' + id, count + ' 个完成标记'].join(' · ');
+            });
+          const attrs = entry ? `role="button" tabindex="0" data-stack-key="${escapeHtml(key)}"` : '';
+          const hint = sourceAvailability(entry);
+          return `<li class="callstack-frame ${key && key === item.sourceKey ? 'is-primary' : ''}" ${attrs} title="${escapeHtml(frame.raw)}">
+            <span>#${idx} ${escapeHtml(entry?.label || frame.raw)}${hint ? ' · 索引' : ''}${sites.length ? '<br>' + escapeHtml(sites.join(' / ')) : ''}</span><span>${language}</span></li>`;
+        }).join('');
+        return `<details class="source-stack" open><summary>${title} (${frames.length})</summary>
+          <ul class="callstack-list">${items}</ul></details>`;
+      }
+
+      function bubbleNeighbors(b) {
+        return b.prevTaskId === b.nextTaskId ? [['等待切片', b.nextTaskId]] :
+          [['前一切片', b.prevTaskId], ['后一切片', b.nextTaskId], ['连线起点', b.upstreamTaskId]];
+      }
+
+
+      // Keep the published report order and labels. The global report adds
+      // source browsing and names its rule-based findings explicitly.
+      const reports = [
+        ['detail', 'overview', '概览'], ['latency', 'latency', '耗时'], ['pmu', 'pmu', 'PMU'],
+        ['source', 'trace', '溯源'], ['ai', 'optimize', '优化线索'], ['core', 'core', '核心'],
+      ];
+      function reportTabs(item) {
+        const tabs = document.getElementById('inspector-tabs');
+        tabs.setAttribute('aria-label', item ? '单任务性能统计视图' : '性能统计视图');
+        tabs.innerHTML = reports.filter(([id]) => !item || id !== 'core').map(([id, report, label]) =>
+          `<button type="button" class="btn btn-sm sl-report-tab" role="tab" id="tab-${id}" aria-controls="panel-${id}"
+            data-tab="${id}" data-${item ? 'task-' : ''}report-tab="${report}">${item && id === 'ai' ? '优化' : label}</button>`).join('');
+      }
+
+      function card(title, content) {
+        return `<section class="sl-report-card"><div class="sl-report-card__title">${escapeHtml(title)}</div>${content}</section>`;
+      }
+
+      function metricGrid(rows) {
+        return '<div class="sl-metric-grid">' + rows.map(([label, value]) =>
+          `<div class="sl-metric-card"><div class="sl-metric-card__label">${escapeHtml(label)}</div>
+            <div class="sl-metric-card__value" title="${escapeHtml(value)}">${escapeHtml(value)}</div></div>`).join('') + '</div>';
+      }
+
+      function pmuReport(item) {
+        const buttons = [1, 2, 4, 5, 6, 7, 8].map(n =>
+          `<button type="button" class="btn btn-sm sl-pmu-group ${n === state.pmuGroup ? 'is-selected' : ''}"
+            aria-pressed="${n === state.pmuGroup}" data-pmu-group="${n}">Group ${n}</button>`).join('');
+        return `<div class="sl-pmu-groups" role="group" aria-label="PMU Group">${buttons}</div>` +
+          `<div class="sl-empty-state">当前${item ? '对象没有可关联的' : '运行未提供'} PMU Group ${state.pmuGroup} 计数。</div>`;
+      }
+
+      function connectionControls() {
+        const depth = state.connectionDepth;
+        return `<div class="sl-task-connection-control">
+          <span class="sl-task-connection-control__copy">
+            <span class="sl-task-connection-control__title">任务连线层级</span>
+            <span class="sl-task-connection-control__hint" title="−1 全部连线 · 0 仅当前任务 · N 前后各 N 跳">−1 全部 · 0 当前 · N 跳</span>
+          </span>
+          <span class="toolbar-control" role="group" aria-label="任务连线层级">
+            <button class="btn btn-icon btn-ghost" type="button" data-connection-depth-dec aria-label="减少任务连线层级" ${depth === -1 ? 'disabled' : ''}>−</button>
+            <output class="toolbar-readout mono" aria-live="polite">${depth}</output>
+            <button class="btn btn-icon btn-ghost" type="button" data-connection-depth-inc aria-label="增加任务连线层级">+</button>
+          </span>
+        </div>`;
+      }
+
+      function taskSummary(item) {
+        const bubble = !!state.selectedBubbleId;
+        const name = item.label || item.category;
+        const lane = item.laneLabel || item.lane;
+        const actions = [];
+        if (state.selectedTaskId && dataset.detail && !dataset.unaligned) {
+          actions.push('<button class="btn btn-sm" type="button" data-view-instructions title="在指令图中重新定位当前流水切片">定位指令</button>');
+        }
+        actions.push('<button class="btn btn-sm" type="button" data-open-tab="source">查看源码</button>');
+        const cceAvailable = [...sourceDocuments].some(([name, doc]) => fileRole(name) === 'CCE' && doc.lines.size) ||
+          item.callstack?.some(f => fileRole(f.shortFile) === 'CCE');
+        actions.push(`<button class="btn btn-sm" type="button" data-view-cce ${cceAvailable ? '' : 'disabled title="当前没有可查看的 CCE"'}>查看 CCE 代码</button>`);
+        return `<div class="sl-task-detail-head">
+          <button class="btn btn-sm btn-ghost sl-task-back" id="back-to-stats" type="button" data-return-default aria-label="返回性能统计默认态">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg><span>返回</span>
+          </button>
+          <div class="sl-task-detail-title" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+        </div>
+        <div class="sl-report-card sl-task-basic-card">
+          ${fields([['泳道', lane], ['类型', bubble ? item.category : state.selectedInstrId ? '核内指令' : dataset.master.isPipeline ? '流水切片' : '流水任务'],
+            ['seqNo', item.rawArgs?.seqNo], ['taskId', item.taskId], ['执行区间', eventRange(item)],
+            ['耗时', duration(item.dur) + (item.isMarker ? '（瞬时打点）' : '')]])}
+          ${state.selectedTaskId && dataset.flows.length ? connectionControls() : ''}
+          <div class="sl-task-basic-actions">${actions.join('')}</div>
+        </div>`;
+      }
+
+      function taskOverview(item) {
+        if (state.selectedBubbleId) {
+          return card('相邻任务', `<div class="sl-insp-hint">${escapeHtml(item.summary)}</div><div class="sl-action-row">` +
+            bubbleNeighbors(item).filter(([, id]) => id).map(([label, id]) =>
+              `<button type="button" class="btn btn-sm" data-focus-task="${escapeHtml(id)}">${label}</button>`).join('') + '</div>');
+        }
+        const instruction = !!state.selectedInstrId;
+        const ops = item.rawArgs?.operations;
+        const facts = fields([['子核', item.coreGroup], ['硬件通道', item.pipe], ['类别', item.cat],
+          ['完成标记', Array.isArray(ops) ? ops.length.toLocaleString() : null],
+          ['指令行为', instruction ? (item.isSyncWait ? '等待' : item.isSyncEvent ? '同步' : null) : null]]);
+        let html = card(instruction ? '指令执行' : '流水执行', '<div>' + facts + '</div>');
+        if (instruction) {
+          return html + card('指令关系', '<div class="sl-insp-hint">指令与流水可按子核、时间和源码位置对照。当前数据没有逐条配对的任务标识。</div>');
+        }
+        const {direct, before, after, links} = selectedConnections();
+        if (!direct.length) return html + card('任务关系', '<div class="sl-empty-state">该切片没有命中流水连线端点。</div>');
+        const kinds = new Map();
+        for (const link of direct) {
+          const kind = link.args?.kind || '其他连线';
+          kinds.set(kind, (kinds.get(kind) || 0) + 1);
+        }
+        const notes = ['按泳道和时间匹配连线端点。端点归属不唯一时，沿该方向停止追踪。'];
+        if (kinds.has('buffer_order')) notes.push('buffer_order 记录观测顺序，中间可能有未采到的操作。');
+        if (links.length > 24) notes.push('密集处仅显示代表连线，放大可细看。');
+        return html + card('任务关系', `<div>${fields([['直接关联', direct.length.toLocaleString() + ' 条连线'],
+          ['传入 / 传出', before.length.toLocaleString() + ' / ' + after.length.toLocaleString()],
+          ...[...kinds].map(([kind, count]) => [kind, count.toLocaleString()]),
+          ['当前层级连线', links.length.toLocaleString()]])}</div><div class="sl-insp-hint">${notes.join('')}</div>`);
+      }
+
+      function taskLatency(item) {
+        const timing = fields([['开始', duration(item.start)], ['结束', duration(item.start + item.dur)],
+          ['原始 ts', item.rawTs == null ? null : item.rawTs + ' μs']]);
+        let html = card('执行时间', metricGrid([['当前耗时', duration(item.dur)]]) + `<div>${timing}</div>`);
+        if (state.selectedBubbleId) return html + card('区间说明', `<div class="sl-insp-hint">${escapeHtml(item.summary)}</div>`);
+        const detail = !!state.selectedInstrId;
+        const items = detail ? dataset.instructionData.__ALL__ : dataset.masterTasks;
+        const lane = timelineIndex(items).get(item.lane);
+        if (!lane?.items.length || item.isMarker) return html;
+        if (!lane.latencies) lane.latencies = lane.items.filter(t => !t.isMarker).map(t => t.dur).sort((a,b) => a-b);
+        const times = lane.latencies, n = times.length;
+        const median = (times[Math.floor(n / 2)] + times[Math.floor((n - 1) / 2)]) / 2;
+        const max = times[n - 1];
+        const rows = [['当前', item.dur], ['中位数', median], ['最长', max]].map(([label, value]) =>
+          `<div class="sl-attribution-row"><span>${label}</span><span class="sl-attribution-track">
+          <span class="sl-attribution-fill" style="display:block;width:${max ? 100 * value / max : 0}%"></span></span>
+          <span class="sl-attribution-value">${duration(value)}</span></div>`).join('');
+        return html + card('同泳道耗时对照', `<div class="sl-section-stack">${rows}</div>
+          <div class="sl-insp-hint">统计本泳道全部 ${n.toLocaleString()} 条${detail ? '指令' : '切片'}，不含瞬时打点。可在「优化」中按源码位置对照。</div>`);
+      }
+
+      function traceEvidence(item) {
+        if (!item) return '';
+        if (state.selectedBubbleId) return '<div class="sl-insp-hint">空泡按相邻切片或连线起点查找源码。关联位置中标明了记录来源。</div>';
+        const raw = item.rawArgs ? `<details class="inspector-raw"><summary>原始字段 · args</summary>
+          <pre class="raw-args-pre">${escapeHtml(JSON.stringify(item.rawArgs, null, 2))}</pre></details>` : '';
+        const info = fields([['事件 ID', item.id], ['pc_addr', item.pcAddr], ['cname', item.cname],
+          ['映射状态', item.rawArgs?.code_map_status]]);
+        return card('运行与编译定位', `<div>${info}</div>` + (renderCallstackHtml(item) ||
+          '<div class="sl-insp-hint">未记录调用栈，可浏览本次运行提供的文件。</div>') + raw);
+      }
+
+
+      function populateFrames(item) {
+        const owners = state.selectedBubbleId ? bubbleNeighbors(item).filter(([, id]) => id)
+          .map(([label, id]) => [label, dataset.masterTasks.find(t => t.id === id)]) : [['', item]];
+        const keys = new Map();
+        for (const [label, owner] of owners) {
+          for (const key of new Set([...(owner?.callstack || []).map(f => f.sourceKey), owner?.sourceKey])) {
+            if (!sourceKeyStats.has(key)) continue;
+            if (!keys.has(key)) keys.set(key, []);
+            if (label) keys.get(key).push(label);
+          }
+        }
+        sourceFrame.replaceChildren(new Option('选择关联位置', ''));
+        for (const [key, labels] of keys) {
+          const e = sourceKeyStats.get(key);
+          const prefix = labels.length ? labels.join(' / ') + ' · ' : '';
+          sourceFrame.add(new Option(prefix + fileRole(e.name) + ' · 第 ' + e.line + ' 行 · ' + e.name, key));
+        }
+        document.getElementById('source-frames').hidden = !keys.size;
+      }
+
+      function renderInspector() {
+        const {selectedTaskId, selectedInstrId, selectedBubbleId, inspectorTab: tab} = state;
+        const selection = JSON.stringify([selectedTaskId, selectedInstrId, selectedBubbleId]);
+        const changed = inspectorRun !== dataset || inspectorSelection !== selection;
+        const body = document.getElementById('inspBody');
+        const summary = document.getElementById('task-summary');
+        if (changed) {
+          inspectorRun = dataset;
+          inspectorSelection = selection;
+          inspectorView = null;
+          inspectedItem = selectedTaskId ? dataset.masterTasks.find(t => t.id === selectedTaskId) :
+            selectedInstrId ? selectedInstruction : selectedBubbleId ? dataset.bubbles.find(b => b.id === selectedBubbleId) : null;
+          summary.hidden = !inspectedItem;
+          summary.innerHTML = inspectedItem ? taskSummary(inspectedItem) : '';
+          reportTabs(inspectedItem);
+          populateFrames(inspectedItem);
+          document.getElementById('trace-evidence').replaceChildren();
+          for (const [id] of reports) document.getElementById('panel-' + id).hidden = true;
+          body.scrollTop = 0;
+        }
+        const item = inspectedItem;
+        const view = JSON.stringify([tab, state.connectionDepth, state.coreSort, state.pmuGroup,
+          tab === 'ai' && state.highlightSourceKey]);
+        if (inspectorView !== view) {
+          inspectorView = view;
+          for (const btn of document.querySelectorAll('#inspector-tabs [data-tab]')) {
+            const active = btn.dataset.tab === tab;
+            btn.classList.toggle('is-selected', active);
+            btn.setAttribute('aria-selected', String(active));
+            btn.tabIndex = active ? 0 : -1;
+            document.getElementById(btn.getAttribute('aria-controls')).hidden = !active;
+          }
+          for (const id of ['source', 'ai']) document.getElementById('rail-btn-' + id).classList.toggle('is-selected', tab === id);
+          const panel = document.getElementById('panel-' + tab);
+          if (tab === 'detail') detailInspectorContent.innerHTML = item ? taskOverview(item) : PipelineStats.render(dataset);
+          if (tab === 'latency') panel.innerHTML = item ? taskLatency(item) : PipelineStats.render(dataset, 'latency');
+          if (tab === 'core') panel.innerHTML = PipelineStats.render(dataset, 'core', state.coreSort);
+          if (tab === 'pmu') panel.innerHTML = pmuReport(item);
+          if (tab === 'ai') renderAiCards(item);
+          if (tab === 'source' && item) {
+            const evidence = document.getElementById('trace-evidence');
+            if (!evidence.firstChild) evidence.innerHTML = traceEvidence(item);
+          }
+        }
+        if (tab === 'source') {
+          sourceFrame.value = state.highlightSourceKey || '';
+          sourceFrame.title = sourceFrame.value;
+          renderSourcePanel();
+        }
+      }
+
+      function switchInspectorTab(tab) {
+        state.inspectorTab = tab;
+        renderInspector();
+        document.getElementById('inspBody').scrollTop = 0;
+      }
+
+      function revealSource(key, role) {
+        sourceLookup = null;
+        state.highlightSourceKey = key || null;
+        sourceView = null;
+        sourceCodeList.querySelector('.is-active')?.classList.remove('is-active');
+        state.inspectorTab = 'source';
+        renderAll();
+        if (role && !key) {
+          sourceView = [...sourceDocuments].find(([name, doc]) => fileRole(name) === role && doc.lines.size)?.[0] || '';
+          renderSourcePanel();
+        }
+        const body = document.getElementById('inspBody');
+        const viewer = document.getElementById('file-viewer');
+        body.scrollTop += viewer.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+      }
+
+      function syncDatasetMetaUi() {
+        const local = caseSelect.querySelector('[value="local"]');
+        local.hidden = dataset.preset !== 'local';
+        local.textContent = dataset.folderName || '本地运行';
+        caseSelect.value = dataset.preset;
+        caseSelect.title = caseSelect.selectedOptions[0].textContent + ' · 切换运行数据或打开本地目录';
+        document.getElementById('empty-master').hidden = !dataset.master.empty || !dataset.detail;
+        for (const [index, side] of ['master', 'detail'].entries()) {
+          const name = dataset[side + 'FileName'] || '未加载';
+          const explorer = document.querySelector('#exp-' + side + '-name .explorer-item__name');
+          for (const label of [axisFiles[index], explorer]) label.title = label.textContent = name;
+        }
+        document.getElementById('explorer-dataset-meta').textContent = caseSelect.selectedOptions[0].textContent;
+      }
+
+      function renderAll() {
+        if (state.syncMode === 'locked') {
+          state.detailStart = state.masterStart;
+          state.detailEnd = state.masterEnd;
+        }
+        syncDetailCoreSelector();
+        const absent = dataset.detail && !dataset.instructionData[state.detailCore];
+        detailEmptyBanner.hidden = !!dataset.detail && !absent;
+        detailStage.hidden = !detailEmptyBanner.hidden;
+        const match = document.getElementById('instruction-match');
+        match.textContent = state.selectedTaskId && !detailStage.hidden ? instructionMatch?.message || '' : '';
+        match.hidden = !match.textContent;
+        detailEmptyBanner.querySelector('span').textContent = absent
+          ? state.detailCore + ' 在指令图中没有记录。可在上方切换到有记录的子核。'
+          : '尚未加载指令图。请选择同次运行的 trace.json。';
+        document.getElementById('empty-detail').hidden = !!absent;
+        syncDatasetMetaUi();
+        renderLegend();
+        renderLensBridge();
+        renderMaster();
+        renderDetail();
+        renderInspector();
+      }
+
+      // =========================================================================
+      // 9. Local File Loaders (Master GTF JSON + Detail Instruction JSON)
+      // =========================================================================
+      const caseSelect = document.getElementById('case-select');
+      const folderInput = document.getElementById('input-folder');
+      window.pipelineCases = Object.create(null);
+      let loadVersion = 0;
+
+      function installRun({master, detail, masterName, detailName, sourceFiles, sourceInputs, folderName, openDetail = false, preset = 'local'}) {
+        // A standalone trace belongs below. Keep the pipeline empty until its file arrives.
+        const timeline = makeTimeline(master || emptyPipeline(detail), detail);
+        if (!master) timeline.unaligned = true;
+        const {bubbles, aiCards} = detectBubblesAndAttributions({
+          ...timeline, items: timeline.masterTasks,
+          totalDuration: master?.totalDuration || timeline.totalDuration,
+        });
+        dataset = {...timeline, sourceFiles, sourceInputs, folderName, preset, bubbles, aiAttributions: aiCards,
+          masterFileName: masterName || '未加载流水图', detailFileName: detailName || ''};
+        Object.assign(state, {
+          syncMode: dataset.unaligned ? 'free' : 'lens', timeBase: 'absolute',
+          masterStart: 0, masterEnd: dataset.totalDuration, masterScrollY: 0,
+          detailCore: detail?.coreGroups[0]?.id || '', detailScrollY: 0,
+          detailStart: null, detailEnd: null,
+          selectedTaskId: null, selectedInstrId: null,
+          selectedBubbleId: null, highlightSourceKey: null,
+          hoveredMaster: null, hoveredDetail: null, cursorTime: null,
+        });
+        selectedInstruction = null;
+        bubblePopover.hidden = true;
+        recomputeSourceStats();
+        Object.assign(state, {inspectorTab: 'detail', connectionDepth: -1, pmuGroup: 2, coreSort: 'busy'});
+        sourceCodeList.replaceChildren();
+        window.PtoSwimlaneTaskPattern.hideTooltip(sharedTooltip);
+        aiCardList.replaceChildren();
+        updateSyncModeButtons();
+        setDetailOpen(!master || openDetail);
+        renderAll();
+      }
+
+      async function loadRun(read) {
+        const version = ++loadVersion;
+        showToast('正在读取时间轴和源码位置…');
+        clearTimeout(toastTimer);
+        try {
+          const run = await read();
+          if (version !== loadVersion) return;
+          if (run.attachments) {
+            for (const [name, file] of run.attachments) dataset.sourceFiles.set(name, file);
+            if (dataset.sourceInputs) for (const file of run.files) dataset.sourceInputs.set(file.name, file);
+            recomputeSourceStats();
+            switchInspectorTab('source');
+            renderAll();
+            if ([...run.attachments.values()].some(f => f.verified === false)) {
+              showToast('源码校验不匹配，保留位置索引。', true);
+            } else adapterToast.hidden = true;
+            return;
+          }
+          installRun(run);
+          const warnings = [];
+          if (dataset.unaligned && run.master) warnings.push('两图无法核对，已独立显示');
+          if ([...run.sourceFiles.values()].some(f => f.verified === false)) warnings.push('源码校验不匹配，保留位置索引');
+          const view = run.master?.view;
+          if (view && (view.visible_tracks !== dataset.masterLanes.length ||
+              view.visible_slices !== dataset.masterTasks.length || view.visible_flows !== dataset.flows.length)) {
+            warnings.push('实际计数与 pypto_view 声明不一致，已按事件显示');
+          }
+          if (warnings.length) showToast(warnings.join('。'), true);
+          else adapterToast.hidden = true;
+        } catch (err) {
+          if (version !== loadVersion) return;
+          caseSelect.value = dataset.preset;
+          showToast('加载失败。' + err.message, true);
+        }
+      }
+
+      function loadPreset(name) {
+        if (!['case1', 'case2'].includes(name)) return;
+        return loadRun(async () => {
+          if (!window.pipelineCases[name]) {
+            await new Promise((resolve, reject) => {
+              const script = document.createElement('script');
+              script.src = name + '.js';
+              script.onload = resolve;
+              script.onerror = () => reject(new Error('缺少内置数据，可直接打开运行目录。'));
+              document.head.appendChild(script);
+            });
+          }
+          return {...await unpackCase(window.pipelineCases[name]), preset: name,
+            masterName: 'pipeline.perfetto.json', detailName: 'trace.json'};
+        });
+      }
+
+      function loadFiles(files, target) {
+        return loadRun(async () => {
+          const sources = files.filter(f => /\.(py|cpp|cce|h|hpp|cc|c)$/i.test(f.name));
+          const json = files.filter(f => /\.json$/i.test(f.name));
+          const pipelines = json.filter(f => /^pipeline(?:\.perfetto)?\.json$/i.test(f.name));
+          const traces = json.filter(f => /^trace\.json$/i.test(f.name));
+          if (pipelines.length > 1 || traces.length > 1) throw new Error('请选择一个运行目录，避免混合不同采集。');
+          let mainFile = pipelines[0], opFile = traces[0];
+          if (!mainFile && !opFile && json.length) {
+            if (json.length !== 1) throw new Error('请分别选择流水图和指令图。');
+            if (target === 'detail') opFile = json[0];
+            else mainFile = json[0];
+          }
+          const previous = target !== 'folder' && dataset.preset === 'local' ? dataset : null;
+          if (!mainFile && !opFile && sources.length && dataset.master && target !== 'folder') {
+            return {attachments: await readSources(sources, dataset.master), files: sources};
+          }
+          if (!mainFile && !opFile) {
+            throw new Error('请选择 pipeline.perfetto.json、trace.json 或包含它们的目录。');
+          }
+          const readTrace = async file => {
+            const raw = JSON.parse(await file.text());
+            return parseGoogleTraceFormat(raw, file.name);
+          };
+          let master = mainFile ? await readTrace(mainFile) : previous?.master;
+          if (master?.empty) master = null;
+          let masterName = mainFile?.name || previous?.masterFileName;
+          // A new pipeline clears the preceding run. Only a pending standalone
+          // instruction file may follow it, so either import order is supported.
+          const keepDetail = !mainFile || previous?.master.empty;
+          let detail = opFile ? await readTrace(opFile) : keepDetail ? previous?.detail : null;
+          let detailName = opFile?.name || (keepDetail && previous?.detailFileName);
+          if (opFile && detail.isPipeline) {
+            if (mainFile) throw new Error('请选择一份流水图和一份指令图。');
+            master = detail;
+            masterName = opFile.name;
+            detail = null;
+            detailName = '';
+          } else if (!detail && master?.isInstructionProfile) {
+            // Legacy single-file op profiles can also be inspected in both panes.
+            detail = master;
+            detailName = masterName + '（同文件）';
+          } else if (!master && detail && !traces.length && detail.isInstructionProfile) {
+            master = detail;
+            masterName = detailName;
+          }
+          // Do not carry unverified companion files into a different capture.
+          const mixed = master && detail && !comparable(master, detail);
+          const sourceInputs = new Map(keepDetail && !mixed ? previous?.sourceInputs : []);
+          const names = new Set();
+          for (const file of sources) {
+            if (names.has(file.name)) throw new Error('检测到同名源码，请单独选择对应文件。');
+            names.add(file.name);
+            sourceInputs.set(file.name, file);
+          }
+          const sourceFiles = await readSources([...sourceInputs.values()], master || {checksums: {}});
+          const folderName = target === 'folder' ? files[0]?.webkitRelativePath?.split('/')[0]
+            : !mainFile && !mixed ? previous?.folderName : '';
+          const openDetail = (target === 'detail' && !!opFile) || (!!previous && keepDetail && state.detailOpen);
+          return {master, detail, masterName, detailName, sourceFiles, sourceInputs, folderName, openDetail};
+        });
+      }
+
+      // Wire file inputs & drag-and-drop
+      document.getElementById('empty-master').onclick = () => inputMasterJson.click();
+      document.getElementById('empty-detail').onclick = () => inputDetailJson.click();
+      caseSelect.onchange = () => {
+        const choice = caseSelect.value;
+        // Keep showing the active run until a new one loads, including on cancel.
+        caseSelect.value = dataset.preset;
+        if (choice === 'folder') folderInput.click();
+        else loadPreset(choice);
+      };
+      for (const input of [inputMasterJson, inputDetailJson, folderInput]) {
+        input.onchange = () => {
+          if (input.files.length) loadFiles([...input.files], input === folderInput ? 'folder' : input === inputDetailJson ? 'detail' : 'master');
+          input.value = '';
+        };
+      }
+
+      function bindDropZone(stageEl, overlayEl, target) {
+        let depth = 0;
+        stageEl.addEventListener('dragenter', (e) => {
+          e.preventDefault();
+          depth += 1;
+          overlayEl.hidden = false;
+        });
+        stageEl.addEventListener('dragover', (e) => {
+          e.preventDefault();
+        });
+        stageEl.addEventListener('dragleave', () => {
+          depth = Math.max(0, depth - 1);
+          if (depth === 0) overlayEl.hidden = true;
+        });
+        stageEl.addEventListener('drop', (e) => {
+          e.preventDefault();
+          depth = 0;
+          overlayEl.hidden = true;
+          const files = [...e.dataTransfer.files];
+          if (files.length) loadFiles(files, target);
+        });
+      }
+
+      bindDropZone(masterStage, masterDropOverlay, "master");
+      bindDropZone(detailStage, detailDropOverlay, "detail");
+      detailEmptyBanner.addEventListener('dragover', e => e.preventDefault());
+      detailEmptyBanner.addEventListener('drop', e => {
+        e.preventDefault();
+        loadFiles([...e.dataTransfer.files], 'detail');
+      });
+
+      // =========================================================================
+      // 10. Interactive Workflows & Stage Events
+      // =========================================================================
+      function setDetailOpen(open) {
+        if (open && state.detailStart == null) {
+          state.detailStart = dataset.unaligned ? 0 : state.masterStart;
+          state.detailEnd = dataset.unaligned ? dataset.detailDuration : state.masterEnd;
+        }
+        state.detailOpen = open;
+        detailSection.hidden = !open;
+        linkageBridgeWrap.hidden = !open;
+        masterSection.classList.toggle('is-full', !open);
+        if (!open) lensBridgeSvg.replaceChildren();
+        for (const id of ['btn-toggle-detail-top', 'rail-btn-detail', 'toggle-instructions']) {
+          const button = document.getElementById(id);
+          button.classList.toggle('is-selected', open);
+          button.setAttribute('aria-expanded', String(open));
+          button.setAttribute('aria-pressed', String(open));
+        }
+        document.getElementById('toggle-instructions').textContent = open ? '收起指令图' : '展开指令图';
+        requestAnimationFrame(renderAll);
+      }
+
+      function resolveDetailCoreForLane(laneId, coreGroup) {
+        if (dataset.detail && coreGroup && !dataset.unaligned) return coreGroup;
+        if (coreGroup && dataset.instructionData[coreGroup]) return coreGroup;
+        if (laneId && dataset.instructionData[laneId]) return laneId;
+        if (dataset.instructionData.__ALL__) return '__ALL__';
+        return Object.keys(dataset.instructionData)[0] || '';
+      }
+
+      function resetSelection() {
+        sourceView = sourceLookup = null;
+        instructionMatch = null;
+        revealRow.master = revealRow.detail = -1;
+        selectedInstruction = null;
+        state.selectedTaskId = state.selectedInstrId = state.selectedBubbleId = null;
+        state.highlightSourceKey = state.hoveredMaster = state.hoveredDetail = null;
+        bubblePopover.hidden = true;
+        state.inspectorTab = 'detail';
+      }
+
+      function showSelection() {
+        if (inspectorPane.hidden) btnToggleInspector.click();
+        state.inspectorTab = 'detail';
+        renderAll();
+        document.getElementById('inspBody').scrollTop = 0;
+      }
+
+      function framePipeline(item) {
+        const pad = Math.max(0.002, item.dur);
+        state.masterScrollY = Math.max(0, dataset.masterLanes.findIndex(l => l.id === item.lane) - 1) * ROW_H;
+        state.masterStart = Math.max(0, item.start - pad);
+        state.masterEnd = Math.min(dataset.totalDuration, item.start + item.dur + pad);
+      }
+
+      function selectPipelineTask(t, focus = false, sourceKey = null) {
+        resetSelection();
+        if (focus) framePipeline(t);
+        state.selectedTaskId = t.id;
+        state.highlightSourceKey = sourceKey || t.sourceKey || null;
+        if (focusTaskInstructions(t)) setDetailOpen(true);
+        showSelection();
+      }
+
+      function focusTaskInstructions(t) {
+        if (!t || !dataset.detail || dataset.unaligned || !t.coreGroup) return false;
+        state.detailCore = t.coreGroup;
+        // A click is a one-time navigation even in independent mode. Only
+        // locked mode keeps the two time windows identical afterwards.
+        const pad = Math.max(0.002, t.dur * 0.15);
+        state.detailStart = Math.max(0, t.start - pad);
+        state.detailEnd = Math.min(dataset.totalDuration, t.start + t.dur + pad);
+        if (state.syncMode === 'locked') {
+          state.masterStart = state.detailStart;
+          state.masterEnd = state.detailEnd;
+        }
+
+        const pipes = dataset.detailCorePipes[t.coreGroup] || [];
+        // File-local pid/tid can change. A different id is usable only
+        // when the channel name identifies one pipe in the same subcore.
+        const named = pipes.filter(p => p.label === t.pipe);
+        const pipe = named.find(p => p.id === t.lane) || (named.length === 1 ? named[0] : null);
+        revealRow.master = dataset.masterLanes.findIndex(l => l.id === t.lane);
+        revealRow.detail = pipes.indexOf(pipe);
+        state.detailScrollY = Math.max(0, revealRow.detail - 1) * DETAIL_ROW_H;
+        let message;
+        if (!pipe) {
+          message = named.length ? `该子核有多个 ${t.pipe} 通道，无法确定对应通道` :
+            `该子核未记录 ${t.pipe} 通道，显示同一时段的其他通道`;
+        } else {
+          let count = 0;
+          const row = timelineIndex(getCurrentDetailInstructions()).get(pipe.id);
+          visitInterval(row, t.start, t.start + t.dur, ins => {
+            if (Math.min(t.start + t.dur, ins.start + ins.dur) > Math.max(t.start, ins.start)) count++;
+          });
+          message = count ? `${t.pipe} · 与所选切片时间重叠的指令 ${count.toLocaleString()} 条` :
+            `${t.pipe} · 没有与所选切片时间重叠的指令`;
+        }
+        instructionMatch = {lane: pipe?.id, start: t.start, dur: t.dur, message};
+        return true;
+      }
+
+      function drillIntoBubble(bubble) {
+        resetSelection();
+        state.selectedBubbleId = bubble.id;
+        state.highlightSourceKey = bubble.sourceKey || null;
+
+        if (dataset.unaligned) {
+          bubblePopover.hidden = true;
+          showToast('两图时间基准未能核对，保留独立视口。');
+          showSelection();
+          return;
+        }
+        state.detailScrollY = 0;
+        state.detailCore = resolveDetailCoreForLane(bubble.lane, bubble.coreGroup);
+        const pad = bubble.dur * 0.18 + Math.max(0.5, dataset.totalDuration * 0.005);
+        state.detailStart = Math.max(0, bubble.start - pad);
+        state.detailEnd = Math.min(dataset.totalDuration, bubble.end + pad);
+        state.syncMode = 'lens';
+        updateSyncModeButtons();
+
+        bubblePopover.hidden = true;
+        setDetailOpen(true);
+        showSelection();
+      }
+
+      function triggerAiThreeWayLinkage(aiId) {
+        const ai = dataset.aiAttributions.find((a) => a.id === aiId);
+        if (!ai) return;
+        state.colorMode = 'heat';
+        updateColorModeButtons();
+
+        if (ai.bubbleId) {
+          const bubble = dataset.bubbles.find((b) => b.id === ai.bubbleId);
+          if (bubble) {
+            framePipeline(bubble);
+            drillIntoBubble(bubble);
+            return;
+          }
+        }
+        if (ai.taskId) {
+          const t = dataset.masterTasks.find(i => i.id === ai.taskId);
+          if (t) selectPipelineTask(t, true);
+        }
+      }
+
+      function showBubblePopover(bubble, clientX, clientY) {
+        resetSelection();
+        state.highlightSourceKey = bubble.sourceKey || null;
+        state.selectedBubbleId = bubble.id;
+        bubblePopTitle.textContent = bubble.title;
+        bubblePopType.textContent = bubble.category;
+        bubblePopType.classList.toggle('is-danger', bubble.severity === 'danger');
+        bubblePopDesc.textContent = bubble.summary;
+        bubblePopMetrics.innerHTML = `<span>${escapeHtml(bubble.laneLabel || bubble.lane)}</span><span>${bubble.start.toFixed(1)}–${bubble.end.toFixed(1)} ${dataset.timeUnit}</span><span>耗时 ${bubble.dur.toFixed(1)} ${dataset.timeUnit}</span>${bubble.pcAddr ? `<span>${bubble.prevTaskId === bubble.nextTaskId ? '等待切片' : '后一切片'} · ${escapeHtml(bubble.pcAddr)}</span>` : ''}`;
+
+        const stageRect = masterStage.getBoundingClientRect();
+        bubblePopover.hidden = false;
+        const popRect = bubblePopover.getBoundingClientRect();
+        const left = Math.max(12, Math.min(stageRect.width - popRect.width - 12, clientX - stageRect.left - popRect.width / 2));
+        const top = Math.max(6, Math.min(stageRect.height - popRect.height - 12, clientY - stageRect.top + 14));
+        bubblePopover.style.left = `${left}px`;
+        bubblePopover.style.top = `${top}px`;
+        showSelection();
+      }
+
+      function hitTestMaster(mx, my, w) {
+        if (mx < LABEL_COL_W || my < AXIS_H) return null;
+        const within = (my - AXIS_H + state.masterScrollY) % ROW_H;
+        if (within < 5 || within > ROW_H - 5) return null;
+        const laneIdx = Math.floor((my - AXIS_H + state.masterScrollY) / ROW_H);
+        const lane = dataset.masterLanes[laneIdx];
+        if (!lane) return null;
+        const t = xToTime(mx, state.masterStart, state.masterEnd, w);
+
+        const [task] = hitIntervals(dataset.masterTasks, lane.id, mx, w, state.masterStart, state.masterEnd);
+        if (task) return { type: 'task', item: task };
+        for (const b of dataset.bubbles) {
+          if (b.lane === lane.id && t >= b.start && t <= b.end) {
+            return { type: 'bubble', item: b };
+          }
+        }
+        return null;
+      }
+
+      function hitTestDetail(mx, my, w, cycle = false) {
+        if (mx < LABEL_COL_W || my < AXIS_H) return null;
+        const within = (my - AXIS_H + state.detailScrollY) % DETAIL_ROW_H;
+        if (within < 5 || within > DETAIL_ROW_H - 5) return null;
+        const pipes = dataset.detailCorePipes[state.detailCore] || [];
+        const pipeIdx = Math.floor((my - AXIS_H + state.detailScrollY) / DETAIL_ROW_H);
+        const pipe = pipes[pipeIdx];
+        if (!pipe) return null;
+        const hits = hitIntervals(getCurrentDetailInstructions(), pipe.id, mx, w, state.detailStart, state.detailEnd);
+        if (!hits.length) return null;
+        // Many real instructions overlap on one hardware pipe. Repeated
+        // clicks expose hidden instructions without inventing extra pipes.
+        const current = hits.findIndex(item => item.id === state.selectedInstrId);
+        const index = current < 0 ? 0 : (current + Number(cycle)) % hits.length;
+        return { item: hits[index], index, count: hits.length };
+      }
+
+      function clearTimelineHover() {
+        state.cursorTime = state.hoveredMaster = state.hoveredDetail = null;
+        statusCursorTime.textContent = 't = —';
+        window.PtoSwimlaneTaskPattern.hideTooltip(sharedTooltip);
+      }
+
+      const viewport = createTimelineViewport({
+        labelWidth: LABEL_COL_W,
+        read: mode => ({
+          start: state[mode + 'Start'], end: state[mode + 'End'], scroll: state[mode + 'ScrollY'],
+          duration: mode === 'detail' ? dataset.detailDuration : dataset.totalDuration,
+        }),
+        change(mode, start, end, scroll) {
+          state[mode + 'Start'] = start;
+          state[mode + 'End'] = end;
+          state[mode + 'ScrollY'] = scroll;
+          if (state.syncMode === 'locked') {
+            state.masterStart = state.detailStart = start;
+            state.masterEnd = state.detailEnd = end;
+          }
+          renderMaster();
+          renderLensBridge();
+          renderDetail();
+        },
+        clearHover: clearTimelineHover,
+        guide(time) {
+          state.cursorPane = 'master';
+          state.cursorTime = time;
+          statusCursorTime.textContent = time == null ? 't = —' : `t = ${time.toFixed(2)} ${dataset.timeUnit}`;
+          renderMaster();
+          renderDetail();
+        },
+        clearSelection() {
+          clearTimelineHover();
+          resetSelection();
+          renderAll();
+        },
+      });
+
+      function clickableLane(mx, my) {
+        if (mx >= LABEL_COL_W || my < AXIS_H || !dataset.detail || dataset.unaligned) return null;
+        return dataset.masterLanes[Math.floor((my - AXIS_H + state.masterScrollY) / ROW_H)];
+      }
+
+      function attachStageEvents(stage, mode) {
+        const master = mode === 'master';
+        viewport.bind(mode, master ? ROW_H : DETAIL_ROW_H, (x, y, width) =>
+          master ? clickableLane(x, y) || hitTestMaster(x, y, width) : hitTestDetail(x, y, width));
+        stage.addEventListener('pointermove', (e) => {
+          if (viewport.dragging(mode) || e.target.closest('.bubble-popover, button, .timeline-scroll')) return;
+          const rect = stage.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+          const start = mode === 'master' ? state.masterStart : state.detailStart;
+          const end = mode === 'master' ? state.masterEnd : state.detailEnd;
+
+          state.cursorPane = mode;
+          if (mx >= LABEL_COL_W) {
+            state.cursorTime = xToTime(mx, start, end, rect.width);
+            statusCursorTime.textContent = `t = ${state.cursorTime.toFixed(2)} ${dataset.timeUnit}`;
+          } else {
+            state.cursorTime = null;
+            statusCursorTime.textContent = 't = —';
+          }
+
+          if (mode === 'master') {
+            const hit = hitTestMaster(mx, my, rect.width);
+            state.hoveredMaster = hit;
+            state.hoveredDetail = null;
+            if (hit?.type === 'task') {
+              const t = hit.item;
+              window.PtoSwimlaneTaskPattern.showTooltip(sharedTooltip, t, e, {
+                bounds: document.body,
+                getTooltipHtml: () => taskTooltip(t, 'master', hit),
+              });
+            } else if (hit?.type === 'bubble') {
+              const b = hit.item;
+              window.PtoSwimlaneTaskPattern.showTooltip(sharedTooltip, b, e, {
+                bounds: document.body,
+                getTooltipHtml: () => `
+                  <div class="pto-swimlane-task-tooltip__title">${escapeHtml(b.category)} (${b.dur.toFixed(2)} ${dataset.timeUnit})</div>
+                  <div class="pto-swimlane-task-tooltip__row"><span class="pto-swimlane-task-tooltip__key">lane</span><span class="pto-swimlane-task-tooltip__value">${escapeHtml(b.laneLabel || b.lane)}</span></div>
+                  <div class="pto-swimlane-task-tooltip__row"><span class="pto-swimlane-task-tooltip__key">操作</span><span class="pto-swimlane-task-tooltip__value is-warn">点击查看初判与追因下钻</span></div>
+                `,
+              });
+            } else {
+              window.PtoSwimlaneTaskPattern.hideTooltip(sharedTooltip);
+            }
+          } else {
+            const hit = hitTestDetail(mx, my, rect.width);
+            state.hoveredDetail = hit;
+            state.hoveredMaster = null;
+            if (hit) {
+              const ins = hit.item;
+              window.PtoSwimlaneTaskPattern.showTooltip(sharedTooltip, ins, e, {
+                bounds: document.body,
+                getTooltipHtml: () => taskTooltip(ins, 'detail', hit),
+              });
+            } else {
+              window.PtoSwimlaneTaskPattern.hideTooltip(sharedTooltip);
+            }
+          }
+
+          renderMaster();
+          renderDetail();
+        });
+
+        stage.addEventListener('pointerleave', () => {
+          clearTimelineHover();
+          renderMaster();
+          renderDetail();
+        });
+
+        stage.addEventListener('click', (e) => {
+          if (viewport.moved(mode) || e.target.closest('.bubble-popover, button, .timeline-scroll')) return;
+          // A selection may move the chart underneath the pointer. Do not
+          // leave the old hover label covering the newly focused rows.
+          clearTimelineHover();
+          const rect = stage.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+
+          if (mode === 'master') {
+            // Lane labels remain selectable when the entire run fits in a few pixels.
+            const lane = clickableLane(mx, my);
+            if (lane) {
+              state.detailCore = lane.coreGroup;
+              resetSelection();
+              state.detailScrollY = Math.max(0, (dataset.detailCorePipes[lane.coreGroup] || []).findIndex(p => p.id === lane.id) - 1) * DETAIL_ROW_H;
+              bubblePopover.hidden = true;
+              setDetailOpen(true);
+              renderAll();
+              return;
+            }
+            const hit = hitTestMaster(mx, my, rect.width);
+            if (!hit) {
+              resetSelection();
+              renderAll();
+              return;
+            }
+            if (hit.type === 'bubble') showBubblePopover(hit.item, e.clientX, e.clientY);
+            else if (hit.type === 'task') selectPipelineTask(hit.item);
+          } else {
+            const hit = hitTestDetail(mx, my, rect.width, true);
+            resetSelection();
+            if (hit) {
+              const ins = hit.item;
+              selectedInstruction = ins;
+              state.selectedInstrId = ins.id;
+              if (dataset.separateTraces && state.syncMode !== 'free') {
+                const row = dataset.masterLanes.findIndex(l => l.id === ins.lane);
+                if (row >= 0) {
+                  const top = AXIS_H + row * ROW_H - state.masterScrollY;
+                  if (top < AXIS_H || top + ROW_H > masterStage.clientHeight) {
+                    state.masterScrollY = Math.max(0, row - 1) * ROW_H;
+                  }
+                  if (ins.start > state.masterEnd || ins.start + ins.dur < state.masterStart) {
+                    const span = state.masterEnd - state.masterStart;
+                    state.masterStart = Math.max(0, Math.min(dataset.totalDuration - span, ins.start - span / 2));
+                    state.masterEnd = state.masterStart + span;
+                  }
+                } else showToast('流水图未记录此通道，保留当前视口。');
+              }
+              state.highlightSourceKey = ins.sourceKey || null;
+              showSelection();
+            } else renderAll();
+          }
+        });
+      }
+
+      attachStageEvents(masterStage, 'master');
+      attachStageEvents(detailStage, 'detail');
+
+      // =========================================================================
+      // 11. Controls Wiring
+      // =========================================================================
+      function updateColorModeButtons() {
+        document.querySelectorAll('#color-mode-control button').forEach((btn) => {
+          btn.classList.toggle('is-selected', btn.dataset.colorMode === state.colorMode);
+        });
+      }
+
+      function updateSyncModeButtons() {
+        document.querySelectorAll('#sync-mode-control button').forEach((btn) => {
+          btn.disabled = Boolean(dataset.unaligned && btn.dataset.syncMode !== 'free');
+          btn.classList.toggle('is-selected', btn.dataset.syncMode === state.syncMode);
+        });
+      }
+
+      detailCoreSelect.addEventListener('change', (e) => {
+        state.detailCore = e.target.value;
+        resetSelection();
+        if (state.syncMode !== 'free' && dataset.detail) {
+          const row = dataset.masterLanes.findIndex(l => l.coreGroup === state.detailCore);
+          if (row >= 0) state.masterScrollY = row * ROW_H;
+        }
+        state.detailScrollY = 0;
+        renderAll();
+      });
+
+      document.getElementById('color-mode-control').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-color-mode]');
+        if (!btn) return;
+        state.colorMode = btn.dataset.colorMode;
+        updateColorModeButtons();
+        renderAll();
+      });
+
+      document.getElementById('sync-mode-control').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-sync-mode]');
+        if (!btn) return;
+        state.syncMode = btn.dataset.syncMode;
+        updateSyncModeButtons();
+        if (state.syncMode === 'locked') {
+          state.masterStart = state.detailStart;
+          state.masterEnd = state.detailEnd;
+        }
+        renderAll();
+      });
+
+      btnTimebaseToggle.addEventListener('click', () => {
+        state.timeBase = state.timeBase === 'absolute' ? 'relative' : 'absolute';
+        renderLensBridge();
+        renderDetail();
+      });
+
+      btnRealign.addEventListener('click', () => {
+        state.syncMode = 'lens';
+        updateSyncModeButtons();
+        state.masterStart = 0;
+        state.masterEnd = dataset.totalDuration;
+        renderAll();
+      });
+
+      document.getElementById('toggle-instructions').addEventListener('click', () => setDetailOpen(!state.detailOpen));
+      document.getElementById('btn-collapse-detail').addEventListener('click', () => setDetailOpen(false));
+      document.getElementById('btn-toggle-detail-top').addEventListener('click', () => setDetailOpen(!state.detailOpen));
+      document.getElementById('rail-btn-detail').addEventListener('click', () => setDetailOpen(!state.detailOpen));
+
+      document.getElementById('btn-bubble-close').addEventListener('click', () => {
+        bubblePopover.hidden = true;
+      });
+      document.getElementById('btn-bubble-drill').addEventListener('click', () => {
+        const b = dataset.bubbles.find((item) => item.id === state.selectedBubbleId);
+        if (b) drillIntoBubble(b);
+      });
+
+      document.getElementById('inspector-tabs').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-tab]');
+        if (btn) switchInspectorTab(btn.dataset.tab);
+      });
+
+      document.getElementById('inspector-tabs').addEventListener('keydown', e => {
+        const tabs = [...e.currentTarget.querySelectorAll('[role="tab"]')];
+        const i = tabs.indexOf(e.target);
+        const next = {ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length,
+          Home: 0, End: tabs.length - 1}[e.key];
+        if (!Number.isInteger(next)) return;
+        e.preventDefault();
+        tabs[next].click();
+        tabs[next].focus();
+      });
+
+      sourceFrame.addEventListener('change', () => {
+        sourceLookup = null;
+        state.highlightSourceKey = sourceFrame.value || null;
+        sourceView = null;
+        renderAll();
+      });
+
+      document.getElementById('file-tabs').addEventListener('click', e => {
+        const button = e.target.closest('button[data-role]');
+        if (!button) return;
+        const role = button.dataset.role;
+        const item = inspectedItem;
+        const current = sourceKeyStats.get(visibleSourceKey());
+        sourceLookup = null;
+        const frame = current && fileRole(current.name) === role && !sourceAvailability(current) ?
+          {sourceKey: current.key} : item?.callstack?.find(f => fileRole(f.shortFile) === role &&
+          sourceDocuments.get(f.shortFile)?.lines.has(f.line));
+        if (frame) {
+          state.highlightSourceKey = frame.sourceKey;
+          sourceView = null;
+        } else {
+          sourceView = [...sourceDocuments].find(([name, doc]) => fileRole(name) === role && doc.lines.size)?.[0] || '';
+        }
+        renderAll();
+      });
+
+      function focusSourceGroup(group, side) {
+        const detail = side === 'detail';
+        const duration = detail ? dataset.detailDuration || dataset.totalDuration : dataset.totalDuration;
+        let first = group.tasks[0];
+        let end = first.start + first.dur;
+        for (const event of group.tasks) {
+          if (event.start < first.start) first = event;
+          end = Math.max(end, event.start + event.dur);
+        }
+        const pad = Math.max(0.001, (end - first.start) * 0.15);
+        const lo = Math.max(0, first.start - pad);
+        const hi = Math.min(duration, end + pad);
+        const locked = state.syncMode === 'locked' && !dataset.unaligned;
+        if (!detail || locked) {
+          state.masterStart = lo;
+          state.masterEnd = hi;
+        }
+        if (detail || locked) {
+          state.detailStart = lo;
+          state.detailEnd = hi;
+        }
+        if (detail) {
+          state.detailCore = dataset.instructionData.__ALL__ && group.tasks.some(i => i.coreGroup !== first.coreGroup)
+            ? '__ALL__' : first.coreGroup || Object.keys(dataset.instructionData).find(core => dataset.instructionData[core].includes(first));
+          const pipes = dataset.detailCorePipes[state.detailCore] || [];
+          state.detailScrollY = Math.max(0, pipes.findIndex(p => p.id === (first.lane || first.pipe)) - 1) * DETAIL_ROW_H;
+          detailEmptyBanner.hidden = true;
+          detailStage.hidden = false;
+          setDetailOpen(true);
+        } else {
+          state.masterScrollY = Math.max(0, dataset.masterLanes.findIndex(l => l.id === first.lane) - 1) * ROW_H;
+        }
+      }
+
+      // Native scrollbars, trackpads and touch work directly on the scroller.
+      // Mouse drag pans long lines. Modified drags retain native selection.
+      sourceCodeList.addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'mouse' || e.button || e.shiftKey || e.altKey || e.target.closest('button')) return;
+        const scroller = e.target.closest('.source-index-item code, .source-code-list.is-file');
+        if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+        const rect = scroller.getBoundingClientRect();
+        if (e.clientX >= rect.left + scroller.clientWidth || e.clientY >= rect.top + scroller.clientHeight) return;
+        e.preventDefault();
+        const left = scroller.scrollLeft;
+        scroller.setPointerCapture(e.pointerId);
+        function pan(move) {
+          if (move.pointerId !== e.pointerId) return;
+          const dx = move.clientX - e.clientX;
+          if (Math.abs(dx) < 3 && !sourceCodeList.classList.contains('is-panning')) return;
+          sourceCodeList.classList.add('is-panning');
+          scroller.scrollLeft = left - dx;
+        }
+        scroller.addEventListener('pointermove', pan);
+        scroller.addEventListener('lostpointercapture', () => {
+          scroller.removeEventListener('pointermove', pan);
+          sourceCodeList.classList.remove('is-panning');
+        }, {once: true});
+      });
+
+      sourceCodeList.addEventListener('click', e => {
+        const file = e.target.closest('[data-open-file]');
+        if (file) {
+          sourceLookup = null;
+          sourceView = file.dataset.openFile;
+          renderAll();
+          return;
+        }
+        const link = e.target.closest('[data-open-source]');
+        if (link) {
+          sourceLookup = null;
+          state.highlightSourceKey = link.dataset.openSource;
+          sourceView = null;
+          renderAll();
+          return;
+        }
+        const lens = e.target.closest('button[data-codelens-key]');
+        if (!lens) return;
+        const { codelensKey: key, side } = lens.dataset;
+        const group = sourceKeyStats.get(key)?.[side];
+        if (!group) return;
+        sourceLookup = key;
+        instructionMatch = null;
+        bubblePopover.hidden = true;
+        focusSourceGroup(group, side);
+        renderAll();
+      });
+
+      document.getElementById('trace-evidence').addEventListener('keydown', e => {
+        if (e.target.matches('[data-stack-key]') && ['Enter', ' '].includes(e.key)) {
+          e.preventDefault();
+          e.target.click();
+        }
+      });
+      document.getElementById('demo-inspector-pane').addEventListener('click', e => {
+
+        const frame = e.target.closest('[data-stack-key]');
+        if (frame) {
+          revealSource(frame.dataset.stackKey);
+          return;
+        }
+        const button = e.target.closest('button');
+        if (!button) return;
+        const action = button.dataset;
+        if ('returnDefault' in action) {
+          resetSelection();
+          renderAll();
+          document.getElementById('tab-detail').focus({preventScroll: true});
+          return;
+        }
+        if ('viewInstructions' in action) {
+          sourceLookup = null;
+          focusTaskInstructions(inspectedItem);
+          setDetailOpen(true);
+          renderAll();
+        }
+        if (action.openTab === 'source' || 'viewCce' in action) {
+          const role = 'viewCce' in action ? 'CCE' : '源码';
+          const entries = [...sourceFrame.options].map(o => sourceKeyStats.get(o.value))
+            .filter(entry => entry && fileRole(entry.name) === role);
+          const current = entries.find(entry => entry.key === state.highlightSourceKey && !sourceAvailability(entry));
+          const key = (current || entries.find(entry => !sourceAvailability(entry)) || entries[0])?.key;
+          revealSource(key, role);
+        }
+        if ('connectionDepthDec' in action || 'connectionDepthInc' in action) {
+          state.connectionDepth = Math.max(-1, state.connectionDepth + ('connectionDepthInc' in action ? 1 : -1));
+          const summary = document.getElementById('task-summary');
+          summary.querySelector('output').textContent = state.connectionDepth;
+          summary.querySelector('[data-connection-depth-dec]').disabled = state.connectionDepth === -1;
+          renderAll();
+        }
+        if (action.pmuGroup) {
+          state.pmuGroup = Number(action.pmuGroup);
+          switchInspectorTab('pmu');
+        }
+        if (action.coreSort) {
+          state.coreSort = action.coreSort;
+          renderInspector();
+        }
+
+        if (action.focusTask) {
+          const t = dataset.masterTasks.find(t => t.id === action.focusTask);
+          if (t) selectPipelineTask(t, true, action.refKey);
+        }
+        if (action.aiTrigger) triggerAiThreeWayLinkage(action.aiTrigger);
+        if (action.focusBubble) {
+          const b = dataset.bubbles.find(b => b.id === action.focusBubble);
+          if (b) {
+            framePipeline(b);
+            drillIntoBubble(b);
+          }
+        }
+      });
+
+      const explorerButtons = document.querySelectorAll('[data-ide-toggle="explorer"]');
+      const [topExplorer, railExplorer] = explorerButtons;
+      railExplorer.addEventListener('click', () => topExplorer.click());
+      topExplorer.addEventListener('click', () => {
+        for (const attr of ['aria-pressed', 'aria-expanded']) railExplorer.setAttribute(attr, topExplorer.getAttribute(attr));
+        railExplorer.classList.toggle('is-selected', topExplorer.getAttribute('aria-expanded') === 'true');
+      });
+      function openInspector(tab) {
+        if (inspectorPane.hidden) btnToggleInspector.click();
+        switchInspectorTab(tab);
+        inspectorPane.scrollIntoView({ block: 'nearest' });
+      }
+      document.getElementById('rail-btn-ai').addEventListener('click', () => openInspector('ai'));
+      document.getElementById('rail-btn-source').addEventListener('click', () => openInspector('source'));
+
+      const inspectorPane = document.getElementById('demo-inspector-pane');
+      const btnToggleInspector = document.getElementById('btn-toggle-inspector');
+      btnToggleInspector.addEventListener('click', () => {
+        const nextHidden = !inspectorPane.hidden;
+        inspectorPane.hidden = nextHidden;
+        const prevGutter = inspectorPane.previousElementSibling;
+        if (prevGutter && prevGutter.classList.contains('pto-workbench-shell__split-gutter')) {
+          prevGutter.hidden = nextHidden;
+        }
+        btnToggleInspector.classList.toggle('is-selected', !nextHidden);
+        btnToggleInspector.setAttribute('aria-expanded', String(!nextHidden));
+        btnToggleInspector.setAttribute('aria-pressed', String(!nextHidden));
+        requestAnimationFrame(renderAll);
+      });
+
+      const btnThemeToggle = document.getElementById('btn-theme-toggle');
+      btnThemeToggle.addEventListener('click', () => {
+        const isDark = document.documentElement.dataset.theme !== 'light';
+        document.documentElement.dataset.theme = isDark ? 'light' : 'dark';
+        btnThemeToggle.textContent = isDark ? '深色' : '浅色';
+        requestAnimationFrame(renderAll);
+      });
+
+      const linkageBar = document.getElementById('linkage-bar');
+      let resizingDetail = false;
+      linkageBar.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button') || e.target.closest('select')) return;
+        resizingDetail = true;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!resizingDetail) return;
+        const stackRect = document.getElementById('master-detail-stack').getBoundingClientRect();
+        const detailPct = Math.max(25, Math.min(65, ((stackRect.bottom - e.clientY) / stackRect.height) * 100));
+        detailSection.style.flex = `0 0 ${detailPct.toFixed(1)}%`;
+        masterSection.style.flex = `1 1 ${(100 - detailPct).toFixed(1)}%`;
+        renderMaster();
+        renderLensBridge();
+        renderDetail();
+      });
+      window.addEventListener('pointerup', () => {
+        resizingDetail = false;
+      });
+
+      const ro = new ResizeObserver(() => {
+        if (!dataset.masterTasks.length && !dataset.detail) return;
+        renderMaster();
+        renderLensBridge();
+        renderDetail();
+      });
+      ro.observe(masterStage);
+      ro.observe(detailStage);
+
+      loadPreset("case2");
+    })();
+  </script>
+<script src="../../_shared/entry-shell.js?v=825d3e9441695dc2" data-entry="pipeline-instruction-linkage" data-mode="compact" defer></script>
+</body>
+</html>
