@@ -1,0 +1,50 @@
+#instruction-links { gap: var(--space-1); }
+/* Two headings and two channel rows, plus controls, ruler and scrollbar. */
+.detail-section:has(#dependency-bar:not([hidden])) { min-height: 214px; }
+#detail-inspector-content > .dependency-hint { margin-bottom: var(--space-2); }
+#filtered-master-empty {
+  position: absolute;
+  inset: 45% 0 auto;
+  text-align: center;
+  font: var(--type-body);
+  color: var(--foreground-secondary);
+}
+#dependency-bar:not([hidden]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-inline: var(--space-3);
+  gap: var(--space-2);
+  background: var(--surface-2);
+  color: var(--foreground);
+  font: var(--type-label);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+#dependency-bar .btn { flex: none; }
+#dependency-path {
+  flex: 1;
+  font: var(--type-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#dependency-position { font: var(--type-mono); }
+.dependency-entry {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  font: var(--type-mono);
+  color: var(--foreground-secondary);
+  overflow-wrap: anywhere;
+}
+.dependency-entry [data-follow-edge] {
+  padding-left: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--foreground);
+}
+.dependency-hint {
+  color: var(--foreground-secondary);
+  font: var(--type-body);
+}
